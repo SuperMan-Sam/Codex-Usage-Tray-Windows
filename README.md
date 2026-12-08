@@ -1,27 +1,30 @@
 # Codex Usage Tray for Windows
 
-Codex Usage Tray is a compact Windows utility for Codex quota and local token usage. It reads the installed Codex app-server's structured account limits, falls back to the official usage page, and shares its latest successful snapshot with the taskbar, tray icon, and Windows 11 Widget.
+**简体中文** · [English](README.en.md)
 
-## 中文快速开始
-0.如果你有codex就不用看下面的步骤了，直接告诉他“帮我部署https://github.com/SuperMan-Sam/Codex-Usage-Tray-Windows即可”
-1. 运行 `.\RegisterCodexUsageWidget.ps1` 注册 Windows 11 Widget。
-2. 运行 `.\StartCodexUsageTray.cmd` 打开主程序。
-3. 已登录 Codex CLI 时会自动读取额度；否则打开「官方页面」登录，再点击刷新。
-4. 按 `Win+W` 打开 Windows Widgets，点击添加小组件，选择 `Codex Usage`。
+在 Windows 任务栏查看 Codex 和 Claude 还剩多少额度、何时重置。单击托盘图标可查看最近会话，打开主窗口可按项目、模型和日期查看本地 Token 用量与估算费用。
 
-Widget 会显示最近一次缓存的 Codex `5h limit` 和 `Weekly limit`。如果 Widget 显示未知状态，先回到主程序刷新一次。
-可以在 Settings 中把语言设置为跟随系统语言、简体中文或英文。
-可以在 Settings 中调整任务栏字体大小，范围为 7 到 28，改动会立即应用到任务栏小显示块。
-任务栏内的小显示块只显示百分数，上方是 `5h84%`，下方是 `周97%`；它会自动放在任务栏按钮区域和系统托盘之间，如果空间不足会自动隐藏，避免遮挡其他程序块。
-主窗口默认显示精简用量概览。可按日期、项目、模型和模式筛选，导出当前统计对应的 CSV；项目、模型、周期历史和诊断信息放在独立页签。Token 使用 `万`、`亿` 等单位。未返回的额度显示「—」，刷新失败保留上次成功数据并标记过期。
+## 快速开始
 
-## Release 安装
+**从源码运行 1.6.2。** 准备好 .NET 10 SDK、WinUI 构建工具和 WebView2 Runtime 后，在仓库根目录打开 PowerShell，依次运行以下命令。第一条构建并注册应用，第二条打开主窗口。
 
-从 GitHub Releases 下载 `CodexUsageTray-*-win-x64.zip`，解压后运行 `Install-CodexUsageTray.cmd`。安装脚本会注册随包附带的 packaged app 布局并启动程序，不需要本机安装 .NET SDK 或导入私有凭据。
+```powershell
+.\RegisterCodexUsageWidget.ps1
+.\StartCodexUsageTray.cmd
+```
 
-发布包只包含应用、安装脚本、文档和校验清单；不会包含本机登录缓存、价格缓存、截图或 tokens 日志。请保留解压目录，注册后的应用从此目录运行。
+如果你使用 Codex，也可以直接告诉它「帮我部署 https://github.com/SuperMan-Sam/Codex-Usage-Tray-Windows 」。首次打开时，应用会读取已登录的 Codex CLI 额度。如需登录，打开「官方页面」，完成登录后点击「刷新」。在 Windows 11 上，按 `Win+W`，选择添加小组件，再固定 `Codex Usage`。小组件显示托盘应用最近一次成功刷新的数据。
 
-`Install-CodexUsageTray.ps1 -ValidateOnly` 只校验文件；安装前自动保存旧版布局，升级失败时恢复。需要手动回退时运行 `Install-CodexUsageTray.ps1 -Rollback`。用户设置与日志保留不变。自行构建发布包运行 `Build-CodexUsageTrayRelease.ps1`，输出在 `BundleArtifacts`。
+### 使用发布包
+
+从 [GitHub Releases](https://github.com/SuperMan-Sam/Codex-Usage-Tray-Windows/releases) 选择所需版本，下载 Windows x64 ZIP，解压并运行 `Install-CodexUsageTray.cmd`。发布包自带运行所需组件，无需安装 .NET SDK。请保留解压目录，Windows 从该目录启动已注册的应用。请核对发布标签，仓库截图对应源码版本 1.6.2。
+
+从 1.6.2 源码构建的安装包支持以下命令。安装脚本会在升级前保存旧版布局，升级失败时恢复，保留用户设置和日志。
+
+| 操作 | 在解压目录运行 |
+| --- | --- |
+| 仅校验文件 | `.\Install-CodexUsageTray.ps1 -ValidateOnly` |
+| 恢复旧版布局 | `.\Install-CodexUsageTray.ps1 -Rollback` |
 
 ## 界面截图
 
@@ -29,222 +32,122 @@ Widget 会显示最近一次缓存的 Codex `5h limit` 和 `Weekly limit`。如�
 
 **任务栏**
 
-每行对应一个客户端，依次显示 5 小时和每周的剩余额度。
+Codex 和 Claude 各占一行，依次显示 5 小时和每周剩余额度。
 
-<img src="docs/screenshots/taskbar.png" width="190" alt="任务栏分两行显示 Codex 和 Claude 的剩余额度" />
+<img src="docs/screenshots/taskbar.png" width="190" alt="任务栏：Codex 和 Claude 各占一行，依次显示 5 小时和每周剩余额度。" />
 
 **用量概览**
 
-查看两个客户端的额度使用率、重置时间和用量预测。
+查看额度使用率、重置时间和按当前速度估算的用量。
 
-<img src="docs/screenshots/overview.png" width="760" alt="概览页显示 Codex 和 Claude 的 5 小时及每周额度" />
+<img src="docs/screenshots/overview.png" width="760" alt="用量概览：查看额度使用率、重置时间和按当前速度估算的用量。" />
 
 **每日用量**
 
-图中按费用展示最近 7 天的用量，也可以切换为 Token 数量。
+按天比较两个客户端的估算费用，也可切换为 Token 数量。
 
-<img src="docs/screenshots/daily.png" width="640" alt="堆叠柱状图按天比较 Codex 和 Claude 的估算费用" />
+<img src="docs/screenshots/daily.png" width="640" alt="每日用量：按天比较两个客户端的估算费用，也可切换为 Token 数量。" />
 
 **项目与模型明细**
 
-<img src="docs/screenshots/details.png" width="760" alt="明细页按项目和模型汇总 Token 数量" />
+查看各项目和模型的 Token 总量。
+
+<img src="docs/screenshots/details.png" width="760" alt="项目与模型明细：查看各项目和模型的 Token 总量。" />
 
 **托盘浮窗**
 
-单击托盘图标，即可查看当前额度和最近会话。
+单击托盘图标查看额度和最近会话。
 
-<img src="docs/screenshots/flyout.png" width="360" alt="托盘浮窗显示额度、会话用量和刷新按钮" />
+<img src="docs/screenshots/flyout.png" width="360" alt="托盘浮窗：单击托盘图标查看额度和最近会话。" />
 
-## Features
+## 任务栏、托盘与设置
 
-- Shows Codex 5-hour and weekly remaining usage as compact taskbar percentages without progress bars.
-- Places the taskbar widget between the running-app button area and the notification area, and hides it if there is not enough free space.
-- Shows Codex 5-hour and weekly remaining usage in an official Windows 11 Widget.
-- Displays reset time as remaining hours, for example `2h` or `165h`.
-- Updates structured account limits every five minutes and local token logs every minute; uses the official page if the structured read fails.
-- Shows independent model limit buckets and an optional account token total in diagnostics.
-- Supports optional 20%/10% low-quota and recovery notifications, disabled by default. Stale data cannot trigger alerts.
-- Follows the main window's monitor and taskbar DPI, and refreshes quotas after system resume.
-- Uses a tray icon as a fallback status indicator:
-  - green: normal
-  - yellow: 20% or less remaining
-  - red: 10% or less remaining
-  - gray: unknown, stale, login required, or unsupported
-- Provides a WebView2 login/session window for the official usage page.
-- Keeps shared usage status independent of model-specific limits such as Codex Spark.
-- Parses Chinese and English reset times, including AM/PM and relative durations.
-- Restores the tray icon after Explorer restarts and supports its standard hover tooltip.
-- Includes context menus for refresh, opening the usage page, settings, and exit.
-- Supports optional start-with-Windows registration from the settings dialog.
-- Supports language selection in Settings: follow system language, Simplified Chinese, or English.
-- Supports taskbar font size adjustment from Settings, with a 7 to 28 range.
-- Includes a Token Meter tab in the main window:
-  - scans supported local AI coding assistant logs every minute
-  - supports Today, 7 days, current month, all history, and custom local date ranges, with project/model/mode filters and CSV export
-  - shows total tokens, input/output/cache/reasoning breakdown, estimated USD cost, client summaries, and model details
-  - shows tokens with compact units such as `万` and `亿` in Chinese mode
-  - tracks Codex tokens used inside the current 5-hour usage window when the official reset time is available
-  - uses public LiteLLM/OpenRouter pricing data with local cache fallback
-- Includes a one-click launcher: `StartCodexUsageTray.cmd`.
-- Includes a widget registration helper: `RegisterCodexUsageWidget.ps1`.
+- 任务栏显示剩余额度；概览中的进度条显示已用额度。客户端输出时，任务栏还可显示实时输出速度。默认浮动显示块跟随主窗口所在显示器和任务栏 DPI，占用空白位置，空间不足时自动隐藏。
+- Windows 11 可选用 Windhawk 模组，将读数嵌入主显示器的任务栏，随任务栏切换主题或自动隐藏。单击打开浮窗，双击打开主窗口，右键打开菜单。停用模组后恢复浮动显示。[模组源码与安装脚本](windhawk/)
+- 托盘图标绿色表示正常，剩余额度 ≤20% 时为黄色，≤10% 时为红色；灰色表示数据未知、过期、需要登录或暂不支持。悬停可查看状态，右键可刷新、打开官方页面、进入设置或退出。资源管理器重启后会恢复托盘图标。
+- 设置中可开启随 Windows 启动、调整任务栏字号（7–28），以及开启低额度与额度恢复提醒。提醒默认关闭，仅使用有效的新数据。系统从睡眠恢复后会重新读取额度。
+- 界面语言可选跟随系统、简体中文（`zh-CN`）或英语（`en-US`）。跟随系统时，中文 Windows 界面使用简体中文，其余使用英语。设置覆盖主窗口、托盘菜单、任务栏和小组件。内嵌官方页面使用其自身的会话语言。设置页支持滚动，长路径自动换行，关闭按钮始终可见。
 
-## Language Support / 语言支持
+## 用量统计
 
-The app currently supports:
+按今天、近 7 天、本月、全部历史或自定义日期查看统计，可按项目、模型和模式筛选，并将当前结果导出为 CSV。明细包括输入、输出、缓存和推理 Token，以及按客户端和模型汇总的估算美元费用。中文界面以「万」「亿」缩写大数。官方额度返回重置时间时，还可查看当前 5 小时窗口内的 Codex Token 数。
 
-| Mode | Locale | Scope |
-| --- | --- | --- |
-| Follow system language | Auto | Uses Simplified Chinese when the Windows UI culture is Chinese, otherwise English. |
-| Simplified Chinese | `zh-CN` | Main window, settings, tray menu, taskbar display, and widget text. |
-| English | `en-US` | Main window, settings, tray menu, taskbar display, and widget text. |
+- **Fast 模式**。应用将本地 `logs_2.sqlite` 中的提交元数据与 `turn_context` / `task_started` 的轮次 ID 关联。`priority` 和 `fast` 计入 Fast，显式 `default` 计入标准模式，其余计入未知。Fast 占比以所选范围内全部 Codex Token 为分母，包含未知模式。此数值说明请求使用的服务层级；实际计费由服务端决定。模式标记不改变估算费用。首次读取后只查询新增调试日志，即使 Token 文件已缓存也会更新；本地仍保留的日志决定可回溯的范围。
+- **历史周额度**。统计读取活动和归档会话中的共享 Codex 周额度（`rate_limits` 中 `window_minutes = 10080`），包括仅记录额度的事件。每个重置周期取观测到的最高使用率，再跨周期求和。例如 75% + 80% + 100% = 255%，约合 2.55 份完整周额度。每组以首个重置时间为准，允许 1 分钟偏差。此统计独立于日期筛选，不含模型专属额度和 5 小时窗口。缺失日志、最后一次记录之后的用量或过于接近的重置时间都会限制精度。
+- **支持的本地来源**。OpenCode、Claude Code、Codex、Cursor、Gemini、Amp、Codebuff、Droid、OpenClaw、Pi、Kimi、Qwen、RooCode、KiloCode、Mux、Kilo、Crush、Hermes、Copilot、Goose 和 Antigravity。
 
-You can change the language in Settings. The embedded ChatGPT/Codex usage page is loaded from `chatgpt.com` and may use the language selected by ChatGPT or the WebView2 session, not necessarily the app UI language.
+## 数据来源与隐私
 
-## Privacy and Data Source
+**Codex 额度。** 应用每 5 分钟通过已登录的 Codex CLI 调用 `account/rateLimits/read`，并通过 `account/usage/read` 获取可用的账户累计 Token 数。每次刷新后关闭只读 app-server 进程。托盘应用不读取 Codex 的 `auth.json`，也不调用 ChatGPT 私有网络接口。本地账户哈希用于识别账户切换，共享额度和模型专属额度（如 Codex Spark）分别处理。
 
-The primary quota source is the installed Codex CLI's `account/rateLimits/read` app-server method. `account/usage/read` supplies the optional account token total. The CLI uses its existing login; the tray app does not extract credential files. A short-lived read-only app-server process is closed after each refresh. The fallback is the official usage page:
+结构化读取失败时，应用使用 WebView2 打开[官方用量页面](https://chatgpt.com/codex/settings/usage)。Cookie 和会话保存在当前用户的本地应用数据目录。应用可解析中英文时间、AM/PM 和相对时长。无法解析或需要登录时会显示相应状态；上一次成功的数据会标记为过期，缺失值显示为「—」。Windows 小组件只读取已缓存的额度快照。
 
-```text
-https://chatgpt.com/codex/settings/usage
-```
+**Claude 额度（默认关闭）。** 启用后，应用从本机 `~/.claude/.credentials.json` 读取 Claude Code 的 `claudeAiOauth.accessToken`，仅发往 `api.anthropic.com` 查询额度。应用不保存或记录该令牌。令牌过期时，应用可运行 Claude CLI，通过一条简短的 Haiku 请求触发续期，两次尝试至少间隔 10 分钟。需要重新登录时，可点击 Claude 额度行下方的登录按钮。此额度接口未公开，后续可能变更。
 
-The tray app does not read `auth.json` or call private ChatGPT network APIs. The Codex CLI manages its own authentication. An account hash is retained locally to prevent stale values carrying across a detected account switch. WebView2 cookies and session data stay under the current user's local app data folder.
-
-If ChatGPT blocks WebView2 login or changes the usage page structure, the app reports an unknown or unsupported state instead of extracting local auth tokens.
-
-The Token Meter scans local session logs for supported coding assistants. It reads usage metadata such as model name, timestamp, and token counts. It does not upload these logs. Cost estimation fetches public model pricing from LiteLLM and OpenRouter, then caches pricing under `%LOCALAPPDATA%\CodexUsageTray\Pricing`.
-
-The overview shows Codex Fast-mode tokens and their share of all Codex tokens in the selected range, including unknown-mode tokens in the denominator. It associates `turn_context` / `task_started` turn IDs with the requested service tier in local `logs_2.sqlite` submission metadata. `priority` and `fast` count as Fast, explicit `default` as Standard, and missing, unspecified or unrecognized tiers as Unknown. This reports the requested mode, not the server's actual billed tier, and does not change cost estimates. Only logs still available locally can backfill historical mode information. Mode lookups refresh even when token files are cached; after the first read, only new debug-log rows are read.
-
-Settings content scrolls within the available window height, wraps long paths, and keeps the Close button outside the scrolling area.
-
-The overview also shows **Historical weekly quota used (recorded)**, independent of the token range selector. It reads shared Codex `rate_limits` windows with `window_minutes = 10080` from both active and archived session logs, including quota-only events. Repeated observations across tasks are deduplicated by cycle: the highest recorded used percentage is counted once per reset time (with a 1-minute tolerance for historical timestamp drift), then summed across cycles. Clusters are anchored to their first reset timestamp, rather than merging a chain of nearby times. For example, 75% + 80% + 100% = 255%, equivalent to 2.55 full weekly allowances. Missing history is not reconstructed; model-specific limits and 5-hour windows are excluded. This estimates the total of observed cycle peaks, not an account billing total or a count of calendar weeks. Historical gaps, usage after the final observation in a cycle, or resets absent from the logs can leave it incomplete; genuinely distinct resets within one minute cannot be distinguished by this estimate.
-
-Supported local token sources currently match the tokscale client set: OpenCode, Claude Code, Codex, Cursor, Gemini, Amp, Codebuff, Droid, OpenClaw, Pi, Kimi, Qwen, RooCode, KiloCode, Mux, Kilo, Crush, Hermes, Copilot, Goose, and Antigravity.
-
-For Codex token counting, the app scans both:
+**Token 与费用。** 应用每分钟在本机扫描支持的会话日志，读取模型、时间和 Token 数等用量元数据，不上传日志。估算费用使用 LiteLLM 和 OpenRouter 的公开模型价格，网络不可用时回退到本地价格缓存。实际费用以服务商账单为准。Codex 扫描以下两个目录：
 
 ```text
 %USERPROFILE%\.codex\sessions
 %USERPROFILE%\.codex\archived_sessions
 ```
 
-It uses `last_token_usage` as the increment source and uses `total_token_usage` only for deduplication and monotonicity checks. This matches tokscale's Codex counting behavior and avoids over-counting resumed or compacted sessions.
+计数以 `last_token_usage` 为增量，`total_token_usage` 只用于去重和检查累计值是否单调，避免会话恢复或上下文压缩时重复计数。
 
-## Local Files and Git Safety
+### 本地文件
 
-Runtime state stays outside the repository or is ignored by Git:
-
-```text
-%LOCALAPPDATA%\CodexUsageTray\WebView2
-%LOCALAPPDATA%\CodexUsageTray\Pricing
-%LOCALAPPDATA%\CodexUsageTray\usage-snapshot.json
-%LOCALAPPDATA%\CodexUsageTray\settings.json
-%LOCALAPPDATA%\CodexUsageTray\token-meter-settings.json
-```
-
-Local build output, screenshots, logs, WebView2 profile data, pricing cache, and settings files are excluded by `.gitignore`. They should not be committed or uploaded to GitHub.
-
-## Requirements
-
-- Windows 10 1809 or later, with Windows App SDK support.
-- .NET 10 SDK.
-- WebView2 Runtime.
-- WinUI project tooling for build/development.
-
-The application is a packaged WinUI 3 app targeting:
+以下路径均相对于 `%LOCALAPPDATA%\CodexUsageTray`。提交或分享项目时，请排除个人日志、登录数据、设置、缓存和本地构建产物。
 
 ```text
-net10.0-windows10.0.26100.0
+WebView2/
+Pricing/
+Pricing/token-scan-v7.bin.gz
+usage-snapshot.json
+settings.json
+token-meter-settings.json
+taskbar-mod/state.json
 ```
 
-## Build
+扫描、定价和汇总在后台进行。扫描缓存保存用量元数据，未修改的文件可跨重启复用。对于追加写入的 Codex JSONL，扫描器保留模型、轮次、模式和累计计数，从上次位置继续读取。文件截断或边界内容变化会触发重新解析，未写完的末行在文件下次变化时重试。诊断页显示日志读取字节数（不含缓存和数据库）、耗时、缓存命中和进程工作集。
 
-From the repository root:
+## 构建与测试
+
+应用使用 WinUI 3，目标框架为 `net10.0-windows10.0.26100.0`，最低系统要求为支持 Windows App SDK 的 Windows 10 1809。Windows 小组件面板需要 Windows 11。从仓库根目录运行：
 
 ```powershell
 $platform = if ($env:PROCESSOR_ARCHITECTURE -eq "AMD64") { "x64" } else { $env:PROCESSOR_ARCHITECTURE }
 dotnet build .\CodexUsageTray\CodexUsageTray.csproj -c Debug "-p:Platform=$platform"
-```
-
-## Run
-
-Use the launcher:
-
-```powershell
-.\StartCodexUsageTray.cmd
-```
-
-Or run the WinUI project directly after building:
-
-```powershell
-$platform = if ($env:PROCESSOR_ARCHITECTURE -eq "AMD64") { "x64" } else { $env:PROCESSOR_ARCHITECTURE }
-dotnet run --no-build -c Debug "-p:Platform=$platform" --project .\CodexUsageTray\CodexUsageTray.csproj
-```
-
-On first run, existing Codex CLI authentication is used automatically. Sign in through the official page if a fallback is needed.
-
-The app opens on the compact overview. Choose `Open usage page` only when you need to inspect or sign in to the embedded official page.
-
-## Register the Windows 11 Widget
-
-Windows Widgets for Win32 apps require a packaged app registration. Build and register the debug package with:
-
-```powershell
-.\RegisterCodexUsageWidget.ps1
-```
-
-Then open Widgets with `Win+W`, choose Add widgets, and pin `Codex Usage`.
-
-The widget displays the latest cached snapshot from the tray app. Run `StartCodexUsageTray.cmd`, sign in through WebView2 if needed, and refresh once before expecting live data in the widget.
-
-## Test
-
-```powershell
-$platform = if ($env:PROCESSOR_ARCHITECTURE -eq "AMD64") { "x64" } else { $env:PROCESSOR_ARCHITECTURE }
 dotnet test .\CodexUsageTray.Tests\CodexUsageTray.Tests.csproj -c Debug "-p:Platform=$platform"
 ```
 
-The test suite covers parser behavior, shared/model-specific quota separation, Chinese/English reset-hour formatting, tray icon state thresholds, token scanner fixtures for every supported client, token aggregation, pricing cache freshness and fallback, unknown-price handling, directory access failures, temporary file locks, and the loaded native SQLite version.
+可直接运行刚构建的项目：
 
-## Troubleshooting
-
-- If the taskbar display is too small, open Settings and increase `Taskbar font size`.
-- If the taskbar display disappears, there may not be enough free space between running-app buttons and the notification area. The app hides the display instead of covering other taskbar items.
-- If the usage page is blank or not visible, click `Open usage page`; the app switches to the usage tab and reloads `https://chatgpt.com/codex/settings/usage`.
-- If official usage stays unknown, sign in again through the WebView2 page and press Refresh.
-- If Token Meter is lower or higher than another tool, compare scan scope and counting rules. Codex counting includes `sessions` and `archived_sessions`, and counts `last_token_usage` rather than full carried totals.
-
-## License / 许可证
-
-This project is released under the [Codex Usage Tray Non-Commercial License](LICENSE).
-
-You may use, copy, modify, and share this software for free for personal, learning, research, and evaluation purposes.
-
-Commercial use is not allowed without separate written permission. This includes selling the software, charging for it, bundling it with a commercial product, offering it as part of a paid service, or using it primarily for commercial advantage or monetary compensation.
-
-本项目采用 [Codex Usage Tray 非商用许可证](LICENSE)。
-
-本软件可免费用于个人、学习、研究和评估等非商业用途。未经单独书面授权，不允许任何商业用途，包括销售、收费分发、集成到商业产品或付费服务中，或以商业利益、金钱报酬为主要目的使用。
-
-The token metering implementation is based on behavior and compatibility work from [tokscale](https://github.com/junhoyeo/tokscale), which is MIT licensed. Third-party notices are included in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Project Layout
-
-```text
-CodexUsageTray/          WinUI 3 app, WebView2 host, tray icon, Windows Widget provider
-CodexUsageTray.Core/     Usage parser, token meter, pricing cache, and shared models/services
-CodexUsageTray.Tests/    MSTest coverage for parsing, token metering, pricing, and state logic
-StartCodexUsageTray.*    One-click Windows launcher scripts
-RegisterCodexUsageWidget.ps1
+```powershell
+dotnet run --no-build -c Debug "-p:Platform=$platform" --project .\CodexUsageTray\CodexUsageTray.csproj
 ```
 
-## Notes
+运行 `.\Build-CodexUsageTrayRelease.ps1` 可生成发布包，输出到 `BundleArtifacts/`。发布包包含应用、安装脚本、文档和文件校验清单。测试覆盖额度解析、共享与模型额度分离、中英文重置时间、托盘阈值、各客户端日志样例、Token 汇总、价格缓存及回退、未知价格、目录权限、文件锁和 SQLite 版本。
 
-- Historical token records use `Pricing/token-scan-v4.json.gz`. Unchanged files survive restarts without reparsing. Appended Codex JSONL files resume with their model, turn, mode and cumulative-token state; truncated or changed boundary fingerprints cause a rebuild. A partially written tail is retried from a full parse on the next change. The cache contains usage metadata, not conversation text. Diagnostics report log bytes read (excluding cache/database reads), elapsed scan time, cache hits, and process working set.
-- Token scanning, pricing, and aggregation run off the UI thread. Model price matches are reused within each pricing dataset; token costs are still calculated per record.
-- The taskbar display uses a small native no-activate tool window positioned over free taskbar space. It does not register as a normal taskbar button and does not reserve or resize the taskbar's running-app button area.
-- The Windows 11 Widget appears in the Widgets board.
-- The tray icon uses native `Shell_NotifyIconW` interop.
-- The widget provider reads only the app's cached usage snapshot. It does not read cookies, local Codex credentials, `auth.json`, or private ChatGPT APIs.
-- Token cost is an estimate from public model price tables, not a bill.
+## 常见问题
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 任务栏文字太小或消失 | 在设置中调大任务栏字号。如果空间不足，默认浮动显示块会自动隐藏；减少占用任务栏的按钮后再查看。 |
+| 官方页面空白或额度未知 | 在主窗口打开「官方页面」，确认已经登录后点击「刷新」。Windows 小组件也需要托盘应用至少成功刷新一次。 |
+| Token 数与其他工具不同 | 比较日期、筛选项、是否包含归档会话，以及是否按 `last_token_usage` 的增量计数。 |
+| 需要查看重置时间或模型专属额度 | 打开概览和诊断页，核对重置时间、数据来源及最近成功刷新的时间。 |
+
+## 项目结构
+
+| 位置 | 内容 |
+| --- | --- |
+| `CodexUsageTray/` | WinUI 3 主程序、WebView2、原生托盘图标（`Shell_NotifyIconW`）和 Windows 小组件提供程序 |
+| `CodexUsageTray.Core/` | 额度解析、Token 统计、定价缓存和共享数据模型 |
+| `CodexUsageTray.Tests/` | MSTest 单元测试 |
+| `windhawk/` | 可选的 Windows 11 任务栏模组及安装脚本 |
+| `StartCodexUsageTray.*`、`RegisterCodexUsageWidget.ps1` | 启动程序，构建并注册小组件 |
+
+## 许可证
+
+项目采用 [Codex Usage Tray 非商用许可证](LICENSE)。允许个人使用、学习、研究、评估以及附带许可证的非商业修改和分享。销售、收费分发、集成到商业产品或付费服务中，或主要用于商业利益或金钱报酬，均需取得权利人的单独书面许可。
+
+Token 统计参考了 MIT 许可项目 [tokscale](https://github.com/junhoyeo/tokscale) 的行为与兼容性实现。详见[第三方声明](THIRD_PARTY_NOTICES.md)。
