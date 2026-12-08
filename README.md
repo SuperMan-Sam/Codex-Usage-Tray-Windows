@@ -23,16 +23,37 @@ Widget 会显示最近一次缓存的 Codex `5h limit` 和 `Weekly limit`。如�
 
 `Install-CodexUsageTray.ps1 -ValidateOnly` 只校验文件；安装前自动保存旧版布局，升级失败时恢复。需要手动回退时运行 `Install-CodexUsageTray.ps1 -Rollback`。用户设置与日志保留不变。自行构建发布包运行 `Build-CodexUsageTrayRelease.ps1`，输出在 `BundleArtifacts`。
 
-## Images
-<img width="247" height="81" alt="image" src="https://github.com/user-attachments/assets/a75717a4-5db3-4271-bac8-21feb3ad2fde" />
-<img width="2087" height="1386" alt="image" src="https://github.com/user-attachments/assets/2f46b309-62e3-4bae-a04a-a93af8aa8d84" />
-<img width="1995" height="1463" alt="image" src="https://github.com/user-attachments/assets/76d58802-0bd1-4336-aab7-13363a92f20d" />
-<img width="2608" height="1618" alt="image" src="https://github.com/user-attachments/assets/93e6901d-6187-4be9-bbf1-524f4def79c5" />
-<img width="2608" height="1618" alt="image" src="https://github.com/user-attachments/assets/15992523-999e-4c9c-84cc-83f43e147550" />
+## 界面截图
 
-Windows Widget
-<img width="609" height="637" alt="image" src="https://github.com/user-attachments/assets/a6b63f00-37be-466e-a5e3-b5014510137e" />
+以下为 1.6.2 的中文界面，项目名、用量和费用均为演示数据。
 
+**任务栏**
+
+每行对应一个客户端，依次显示 5 小时和每周的剩余额度。
+
+<img src="docs/screenshots/taskbar.png" width="190" alt="任务栏分两行显示 Codex 和 Claude 的剩余额度" />
+
+**用量概览**
+
+查看两个客户端的额度使用率、重置时间和用量预测。
+
+<img src="docs/screenshots/overview.png" width="760" alt="概览页显示 Codex 和 Claude 的 5 小时及每周额度" />
+
+**每日用量**
+
+图中按费用展示最近 7 天的用量，也可以切换为 Token 数量。
+
+<img src="docs/screenshots/daily.png" width="640" alt="堆叠柱状图按天比较 Codex 和 Claude 的估算费用" />
+
+**项目与模型明细**
+
+<img src="docs/screenshots/details.png" width="760" alt="明细页按项目和模型汇总 Token 数量" />
+
+**托盘浮窗**
+
+单击托盘图标，即可查看当前额度和最近会话。
+
+<img src="docs/screenshots/flyout.png" width="360" alt="托盘浮窗显示额度、会话用量和刷新按钮" />
 
 ## Features
 
