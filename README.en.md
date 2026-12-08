@@ -28,37 +28,37 @@ Packages built from the 1.6.2 source support the commands below. The installer s
 
 ## Screenshots
 
-These screenshots show the Simplified Chinese interface in 1.6.2. Project names, usage, and costs are sample data. The app also has an English interface.
+These screenshots show the English interface in 1.6.2 with sample project names, usage, and costs.
 
 **Taskbar**
 
 One row per client shows the remaining five-hour and weekly quota for Codex and Claude.
 
-<img src="docs/screenshots/taskbar.png" width="190" alt="Taskbar showing remaining Codex and Claude quota" />
+<img src="docs/screenshots/en/taskbar.png" width="190" alt="Taskbar showing remaining Codex and Claude quota" />
 
 **Quota overview**
 
 See quota used, reset times, and projected usage at the current pace.
 
-<img src="docs/screenshots/overview.png" width="760" alt="Quota overview showing usage bars and reset times" />
+<img src="docs/screenshots/en/overview.png" width="760" alt="Quota overview showing usage bars and reset times" />
 
 **Daily usage**
 
 Compare estimated costs by client and day, or switch to token counts.
 
-<img src="docs/screenshots/daily.png" width="640" alt="Daily usage showing a stacked cost chart by day" />
+<img src="docs/screenshots/en/daily.png" width="640" alt="Daily usage showing a stacked cost chart by day" />
 
 **Project and model details**
 
 See token totals by project and model.
 
-<img src="docs/screenshots/details.png" width="760" alt="Project and model details showing token totals for sample projects and models" />
+<img src="docs/screenshots/en/details.png" width="760" alt="Project and model details showing token totals for sample projects and models" />
 
 **Tray flyout**
 
 Click the tray icon to check quota and the most recent session.
 
-<img src="docs/screenshots/flyout.png" width="360" alt="Tray flyout showing quota and recent session statistics" />
+<img src="docs/screenshots/en/flyout.png" width="360" alt="Tray flyout showing quota and recent session statistics" />
 
 ## Taskbar, tray, and settings
 
