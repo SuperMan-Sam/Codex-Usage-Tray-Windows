@@ -1,424 +1,161 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<Page
-    x:Class="CodexUsageTray.MainPage"
+<Page x:Class="CodexUsageTray.MainPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d">
-
-    <Grid RowSpacing="0">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <CommandBar
-            DefaultLabelPosition="Right"
-            IsDynamicOverflowEnabled="False">
-            <AppBarButton
-                x:Name="RefreshButton"
-                AutomationProperties.AutomationId="RefreshUsageButton"
-                AutomationProperties.Name="Refresh Codex usage"
-                Click="OnRefreshClicked"
-                Label="Refresh">
-                <AppBarButton.Icon>
-                    <SymbolIcon Symbol="Refresh" />
-                </AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton
-                x:Name="OpenUsagePageButton"
-                AutomationProperties.AutomationId="OpenUsagePageButton"
-                AutomationProperties.Name="Open Codex usage page"
-                Click="OnOpenUsagePageClicked"
-                Label="Open usage page">
-                <AppBarButton.Icon>
-                    <SymbolIcon Symbol="OpenFile" />
-                </AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton
-                x:Name="SettingsButton"
-                AutomationProperties.AutomationId="SettingsButton"
-                AutomationProperties.Name="Open settings"
-                Click="OnSettingsClicked"
-                Label="Settings">
-                <AppBarButton.Icon>
-                    <SymbolIcon Symbol="Setting" />
-                </AppBarButton.Icon>
-            </AppBarButton>
+    xmlns:controls="using:CodexUsageTray.Controls"
+    xmlns:vm="using:CodexUsageTray.ViewModels">
+    <Page.Resources>
+        <DataTemplate x:Key="TokenChartBarTemplate" x:DataType="vm:TokenBarItem">
+            <Grid Padding="0,8" RowSpacing="5">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Label}" />
+                <TextBlock Grid.Column="1" Text="{x:Bind Value}" Margin="12,0,0,0" />
+                <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Value="{x:Bind Percent}" Maximum="100" Height="4" />
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="MetricLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="MetricValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="27"/><Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </Page.Resources>
+    <Grid Padding="16,0,16,12" RowSpacing="8">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <CommandBar DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
+            <CommandBar.Content><TextBlock x:Name="PageTitleText" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/></CommandBar.Content>
+            <AppBarButton x:Name="RefreshButton" Icon="Refresh" Click="OnRefreshClicked" AutomationProperties.AutomationId="RefreshUsageButton"/>
+            <AppBarButton x:Name="ExportButton" Icon="Save" Click="OnExportClicked" AutomationProperties.AutomationId="ExportCsvButton"/>
+            <AppBarButton x:Name="OpenUsagePageButton" Icon="OpenFile" Click="OnOpenUsagePageClicked" AutomationProperties.AutomationId="OpenUsagePageButton"/>
+            <AppBarButton x:Name="SettingsButton" Icon="Setting" Click="OnSettingsClicked" AutomationProperties.AutomationId="SettingsButton"/>
         </CommandBar>
+        <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.UsageSummaryText, Mode=OneWay}" Style="{StaticResource MetricLabel}" TextWrapping="Wrap" AutomationProperties.AutomationId="UsageSourceStatus"/>
+        <TabView x:Name="ContentTabs" Grid.Row="2" IsAddTabButtonVisible="False" TabWidthMode="SizeToContent" SelectionChanged="OnContentTabsSelectionChanged" TabCloseRequested="OnUsageTabCloseRequested">
+            <TabViewItem x:Name="TokenMeterTab" IsClosable="False">
+                <Grid Padding="0,8,0,0" RowSpacing="8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <ComboBox x:Name="TokenRangeComboBox" MinWidth="125" SelectionChanged="OnTokenRangeSelectionChanged" AutomationProperties.AutomationId="TokenRange">
+                            <ComboBoxItem Tag="Today"/><ComboBoxItem Tag="Last7Days"/><ComboBoxItem Tag="CurrentMonth"/><ComboBoxItem Tag="AllHistory"/><ComboBoxItem Tag="Custom"/>
+                        </ComboBox>
+                        <Button x:Name="FilterButton" Grid.Column="2" Click="OnFilterClicked" AutomationProperties.AutomationId="TokenFilters"/>
+                        <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.FilterSummaryText, Mode=OneWay}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Style="{StaticResource MetricLabel}"/>
+                    </Grid>
+                    <ProgressBar Grid.Row="1" IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsTokenRefreshing, Mode=OneWay}" Height="2"/>
+                    <TabView x:Name="TokenTabs" Grid.Row="2" IsAddTabButtonVisible="False" TabWidthMode="SizeToContent">
+                        <TabViewItem x:Name="TokenOverviewTab" IsClosable="False">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
+                                <StackPanel Padding="16" Spacing="16" MaxWidth="720" HorizontalAlignment="Stretch">
+                                    <Border Style="{StaticResource PanelCard}">
+                                        <controls:UsagePanel x:Name="OverviewPanel"/>
+                                    </Border>
 
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="340" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+                                    <!-- Daily usage -->
+                                    <Border Style="{StaticResource PanelCard}">
+                                        <StackPanel Spacing="10">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="DailyTitle" Style="{StaticResource PanelSectionTitle}" VerticalAlignment="Center"/>
+                                                <ComboBox x:Name="DailyMetricComboBox" Grid.Column="1" MinWidth="90" SelectionChanged="OnDailyMetricChanged" AutomationProperties.AutomationId="DailyMetric">
+                                                    <ComboBoxItem x:Name="DailyMetricCost" Tag="cost" IsSelected="True"/><ComboBoxItem x:Name="DailyMetricTokens" Tag="tokens"/>
+                                                </ComboBox>
+                                                <ComboBox x:Name="DailyDaysComboBox" Grid.Column="2" MinWidth="90" SelectionChanged="OnDailyDaysChanged" AutomationProperties.AutomationId="DailyDays">
+                                                    <ComboBoxItem x:Name="DailyDays7" Tag="7" IsSelected="True"/><ComboBoxItem x:Name="DailyDays30" Tag="30"/>
+                                                </ComboBox>
+                                            </Grid>
+                                            <TextBlock Text="{x:Bind ViewModel.DailySummaryText, Mode=OneWay}" Style="{StaticResource PanelMuted}" TextWrapping="Wrap"/>
+                                            <controls:DailyUsageChart Bars="{x:Bind ViewModel.DailyBars, Mode=OneWay}" Margin="0,6,0,0"/>
+                                            <StackPanel Orientation="Horizontal" Spacing="16">
+                                                <StackPanel Orientation="Horizontal" Spacing="6"><Rectangle Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center"/><TextBlock Text="Codex" Style="{StaticResource PanelMuted}" FontSize="13"/></StackPanel>
+                                                <StackPanel Orientation="Horizontal" Spacing="6"><Rectangle x:Name="ClaudeLegendSwatch" Width="10" Height="10" RadiusX="2" RadiusY="2" VerticalAlignment="Center"/><TextBlock Text="Claude" Style="{StaticResource PanelMuted}" FontSize="13"/></StackPanel>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
 
-            <ScrollViewer
-                Grid.Column="0"
-                Padding="24,20"
-                VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="18">
-                    <TextBlock
-                        x:Name="PageTitleText"
-                        FontSize="28"
-                        FontWeight="SemiBold"
-                        Text="Codex Usage" />
-
-                    <StackPanel Spacing="6">
-                        <TextBlock
-                            x:Name="StatusLabel"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="Status" />
-                        <TextBlock
-                            FontSize="20"
-                            FontWeight="SemiBold"
-                            Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                            TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-
-                    <StackPanel Spacing="6">
-                        <TextBlock
-                            x:Name="RemainingLabel"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="Remaining" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.RemainingText, Mode=OneWay}"
-                            TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-
-                    <StackPanel Spacing="6">
-                        <TextBlock
-                            x:Name="FiveHourLimitLabel"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="5h limit" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.FiveHourLimitText, Mode=OneWay}"
-                            TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-
-                    <StackPanel Spacing="6">
-                        <TextBlock
-                            x:Name="WeeklyLimitLabel"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="Weekly limit" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.WeeklyLimitText, Mode=OneWay}"
-                            TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-
-                    <StackPanel Spacing="6">
-                        <TextBlock
-                            x:Name="UsedLabel"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="Used" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.UsedText, Mode=OneWay}"
-                            TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-
-                    <StackPanel Spacing="6">
-                        <TextBlock
-                            x:Name="ResetLabel"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="Reset" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ResetText, Mode=OneWay}"
-                            TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-
-                    <StackPanel Spacing="6">
-                        <TextBlock
-                            x:Name="LastUpdatedLabel"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="Last updated" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.LastUpdatedText, Mode=OneWay}"
-                            TextWrapping="WrapWholeWords" />
-                    </StackPanel>
-
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <ProgressRing
-                            Width="20"
-                            Height="20"
-                            IsActive="{x:Bind ViewModel.IsRefreshing, Mode=OneWay}" />
-                        <TextBlock
-                            VerticalAlignment="Center"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="{x:Bind ViewModel.RefreshStateText, Mode=OneWay}" />
-                    </StackPanel>
-                </StackPanel>
-            </ScrollViewer>
-
-            <Border
-                Grid.Column="1"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1,0,0,0">
-                <TabView
-                    x:Name="ContentTabs"
-                    CanDragTabs="False"
-                    CanReorderTabs="False"
-                    HorizontalAlignment="Stretch"
-                    IsAddTabButtonVisible="False"
-                    SelectionChanged="OnContentTabsSelectionChanged"
-                    VerticalAlignment="Stretch">
-                    <TabViewItem
-                        x:Name="UsagePageTab"
-                        HorizontalContentAlignment="Stretch"
-                        IsClosable="False"
-                        Header="Usage page"
-                        VerticalContentAlignment="Stretch">
-                        <Grid
-                            x:Name="UsageWebViewHost"
-                            MinHeight="360"
-                            HorizontalAlignment="Stretch"
-                            SizeChanged="OnUsageWebViewHostSizeChanged"
-                            VerticalAlignment="Stretch">
-                            <WebView2
-                                x:Name="UsageWebView"
-                                MinWidth="320"
-                                MinHeight="360"
-                                HorizontalAlignment="Stretch"
-                                VerticalAlignment="Stretch"
-                                AutomationProperties.AutomationId="UsageWebView"
-                                AutomationProperties.Name="Codex usage web page" />
-                        </Grid>
-                    </TabViewItem>
-
-                    <TabViewItem
-                        x:Name="TokenMeterTab"
-                        HorizontalContentAlignment="Stretch"
-                        IsClosable="False"
-                        Header="Token Meter"
-                        VerticalContentAlignment="Stretch">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <StackPanel Padding="24" Spacing="18">
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel Spacing="6">
-                                        <TextBlock
-                                            x:Name="TokenMeterTitleText"
-                                            FontSize="26"
-                                            FontWeight="SemiBold"
-                                            Text="Token Meter" />
-                                        <TextBlock
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind ViewModel.TokenStatusText, Mode=OneWay}"
-                                            TextWrapping="WrapWholeWords" />
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBlock
-                                            x:Name="TokenRangeLabel"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="Range" />
-                                        <ComboBox
-                                            x:Name="TokenRangeComboBox"
-                                            MinWidth="180"
-                                            SelectionChanged="OnTokenRangeSelectionChanged">
-                                            <ComboBoxItem Tag="Today" />
-                                            <ComboBoxItem Tag="Last7Days" />
-                                            <ComboBoxItem Tag="CurrentMonth" />
-                                            <ComboBoxItem Tag="AllHistory" />
-                                        </ComboBox>
-                                    </StackPanel>
-                                </Grid>
-
-                                <Grid ColumnSpacing="16" RowSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-
-                                    <StackPanel Spacing="6">
-                                        <TextBlock
-                                            x:Name="TotalTokensLabel"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="Total tokens" />
-                                        <TextBlock
-                                            FontSize="30"
-                                            FontWeight="SemiBold"
-                                            Text="{x:Bind ViewModel.TokenTotalText, Mode=OneWay}" />
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="1" Spacing="6">
-                                        <TextBlock
-                                            x:Name="TokenCostLabel"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="Estimated cost" />
-                                        <TextBlock
-                                            FontSize="30"
-                                            FontWeight="SemiBold"
-                                            Text="{x:Bind ViewModel.TokenCostText, Mode=OneWay}" />
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="2" Spacing="6">
-                                        <TextBlock
-                                            x:Name="FiveHourWindowTokensLabel"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="Current 5h window" />
-                                        <TextBlock
-                                            FontSize="30"
-                                            FontWeight="SemiBold"
-                                            Text="{x:Bind ViewModel.TokenFiveHourWindowText, Mode=OneWay}" />
-                                        <TextBlock
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind ViewModel.TokenFiveHourWindowRangeText, Mode=OneWay}"
-                                            TextWrapping="WrapWholeWords" />
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Row="1" Grid.ColumnSpan="3" Spacing="6">
-                                        <TextBlock
-                                            x:Name="TokenBreakdownLabel"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="Breakdown" />
-                                        <TextBlock
-                                            Text="{x:Bind ViewModel.TokenBreakdownText, Mode=OneWay}"
-                                            TextWrapping="WrapWholeWords" />
-                                    </StackPanel>
-                                </Grid>
-
-                                <InfoBar
-                                    x:Name="TokenUnknownCostInfo"
-                                    IsOpen="{x:Bind ViewModel.HasTokenUnknownCost, Mode=OneWay}"
-                                    IsIconVisible="False"
-                                    Message="{x:Bind ViewModel.TokenUnknownCostText, Mode=OneWay}"
-                                    Severity="Informational" />
-
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel Spacing="8">
-                                        <TextBlock
-                                            x:Name="TokenClientsLabel"
-                                            FontSize="18"
-                                            FontWeight="SemiBold"
-                                            Text="Clients" />
-                                        <ListView
-                                            MaxHeight="260"
-                                            ItemsSource="{x:Bind ViewModel.TokenClientSummaries, Mode=OneWay}">
-                                            <ListView.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid ColumnSpacing="10" Padding="0,6">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel>
-                                                            <TextBlock FontWeight="SemiBold" Text="{Binding Client}" />
-                                                            <TextBlock
-                                                                FontSize="12"
-                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                Text="{Binding Breakdown}"
-                                                                TextWrapping="WrapWholeWords" />
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="1" HorizontalAlignment="Right">
-                                                            <TextBlock HorizontalAlignment="Right" Text="{Binding TotalTokens}" />
-                                                            <TextBlock
-                                                                HorizontalAlignment="Right"
-                                                                FontSize="12"
-                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                Text="{Binding Cost}" />
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ListView.ItemTemplate>
-                                        </ListView>
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="1" Spacing="8">
-                                        <TextBlock
-                                            x:Name="TokenMetadataLabel"
-                                            FontSize="18"
-                                            FontWeight="SemiBold"
-                                            Text="Pricing" />
-                                        <TextBlock
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind ViewModel.TokenPricingText, Mode=OneWay}"
-                                            TextWrapping="WrapWholeWords" />
-                                        <TextBlock
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind ViewModel.TokenFilesText, Mode=OneWay}"
-                                            TextWrapping="WrapWholeWords" />
-                                        <TextBlock
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="{x:Bind ViewModel.TokenLastUpdatedText, Mode=OneWay}"
-                                            TextWrapping="WrapWholeWords" />
-                                    </StackPanel>
-                                </Grid>
-
-                                <StackPanel Spacing="8">
-                                    <TextBlock
-                                        x:Name="TokenModelsLabel"
-                                        FontSize="18"
-                                        FontWeight="SemiBold"
-                                        Text="Models" />
-                                    <ListView ItemsSource="{x:Bind ViewModel.TokenModelSummaries, Mode=OneWay}">
-                                        <ListView.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid ColumnSpacing="10" Padding="0,7">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="2*" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <TextBlock FontWeight="SemiBold" Text="{Binding Model}" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock
-                                                            FontSize="12"
-                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            Text="{Binding Breakdown}"
-                                                            TextWrapping="WrapWholeWords" />
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="1">
-                                                        <TextBlock Text="{Binding Client}" />
-                                                        <TextBlock
-                                                            FontSize="12"
-                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            Text="{Binding Provider}" />
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="2" HorizontalAlignment="Right">
-                                                        <TextBlock HorizontalAlignment="Right" Text="{Binding TotalTokens}" />
-                                                        <TextBlock
-                                                            HorizontalAlignment="Right"
-                                                            FontSize="12"
-                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            Text="{Binding Cost}" />
-                                                    </StackPanel>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ListView.ItemTemplate>
-                                    </ListView>
+                                    <!-- Selected range -->
+                                    <Border Style="{StaticResource PanelCard}">
+                                        <StackPanel Spacing="14">
+                                            <TextBlock x:Name="PanelRangeTitle" Style="{StaticResource PanelSectionTitle}"/>
+                                            <Grid ColumnSpacing="16" RowSpacing="16">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                                <StackPanel Spacing="3"><TextBlock x:Name="TotalTokensLabel" Style="{StaticResource MetricLabel}"/><TextBlock Text="{x:Bind ViewModel.TokenTotalText, Mode=OneWay}" Style="{StaticResource MetricValue}" AutomationProperties.AutomationId="TotalTokens"/></StackPanel>
+                                                <StackPanel Grid.Column="1" Spacing="3" x:Name="FastMetric"><TextBlock x:Name="FastModeTokensLabel" Style="{StaticResource MetricLabel}"/><TextBlock Text="{x:Bind ViewModel.TokenFastModeText, Mode=OneWay}" Style="{StaticResource MetricValue}"/><TextBlock Text="{x:Bind ViewModel.TokenFastModeShareText, Mode=OneWay}" Style="{StaticResource MetricLabel}"/></StackPanel>
+                                                <StackPanel Grid.Row="1" Spacing="3" x:Name="CostMetric"><TextBlock x:Name="TokenCostLabel" Style="{StaticResource MetricLabel}"/><TextBlock Text="{x:Bind ViewModel.TokenCostText, Mode=OneWay}" Style="{StaticResource MetricValue}"/></StackPanel>
+                                                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3" x:Name="HistoryMetric"><TextBlock x:Name="WeeklyQuotaHistoryLabel" Style="{StaticResource MetricLabel}"/><TextBlock Text="{x:Bind ViewModel.WeeklyQuotaTotalText, Mode=OneWay}" Style="{StaticResource MetricValue}" AutomationProperties.AutomationId="WeeklyQuotaTotal"/></StackPanel>
+                                            </Grid>
+                                            <Expander x:Name="RecentExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="{x:Bind ViewModel.RecentSummaryText, Mode=OneWay}" TextWrapping="Wrap"/>
+                                                    <ItemsControl ItemsSource="{x:Bind ViewModel.RecentBars}" ItemTemplate="{StaticResource TokenChartBarTemplate}"/>
+                                                </StackPanel>
+                                            </Expander>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
-                            </StackPanel>
-                        </ScrollViewer>
-                    </TabViewItem>
-                </TabView>
-            </Border>
-        </Grid>
+                            </ScrollViewer>
+                        </TabViewItem>
+                        <!-- Projects, models and quota cycles in one scrollable page. -->
+                        <TabViewItem x:Name="TokenDetailsTab" IsClosable="False">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Padding="16" Spacing="16" MaxWidth="720" HorizontalAlignment="Stretch">
+                                    <Border Style="{StaticResource PanelCard}">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock x:Name="DetailsProjectsTitle" Style="{StaticResource PanelSectionTitle}" Margin="0,0,0,6"/>
+                                            <ItemsControl ItemsSource="{x:Bind ViewModel.ProjectBars}" ItemTemplate="{StaticResource TokenChartBarTemplate}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource PanelCard}">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock x:Name="DetailsModelsTitle" Style="{StaticResource PanelSectionTitle}" Margin="0,0,0,6"/>
+                                            <ItemsControl ItemsSource="{x:Bind ViewModel.ModelBars}" ItemTemplate="{StaticResource TokenChartBarTemplate}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource PanelCard}">
+                                        <StackPanel Spacing="8">
+                                            <TextBlock x:Name="DetailsCyclesTitle" Style="{StaticResource PanelSectionTitle}"/>
+                                            <TextBlock Text="{x:Bind ViewModel.WeeklyQuotaDetailText, Mode=OneWay}" TextWrapping="Wrap" Style="{StaticResource MetricLabel}"/>
+                                            <ItemsControl ItemsSource="{x:Bind ViewModel.QuotaCycleRows}">
+                                                <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:QuotaCycleItem">
+                                                    <Border Style="{StaticResource PanelRow}">
+                                                        <Grid ColumnSpacing="16">
+                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                            <StackPanel Spacing="4"><TextBlock Text="{x:Bind Reset}"/><TextBlock Text="{x:Bind Observation}" TextWrapping="Wrap" Style="{StaticResource MetricLabel}"/></StackPanel>
+                                                            <TextBlock Grid.Column="1" Text="{x:Bind Peak}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate></ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabViewItem>
+                        <TabViewItem x:Name="TokenDiagnosticsTab" IsClosable="False">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel Padding="16" Spacing="12">
+                                    <TextBlock Text="{x:Bind ViewModel.UsageDiagnosticsText, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                    <TextBlock Text="{x:Bind ViewModel.AccountTokensText, Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{x:Bind ViewModel.ScanPerformanceText, Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{x:Bind ViewModel.TokenModeCoverageText, Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{x:Bind ViewModel.TokenModeBreakdownText, Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{x:Bind ViewModel.TokenUnknownCostText, Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{x:Bind ViewModel.TokenPricingText, Mode=OneWay}" TextWrapping="Wrap"/>
+                                    <ItemsControl ItemsSource="{x:Bind ViewModel.BucketRows}"/>
+                                    <TextBlock x:Name="FastModeNoteText" TextWrapping="Wrap" Style="{StaticResource MetricLabel}"/>
+                                    <TextBlock x:Name="WeeklyQuotaHistoryNoteText" TextWrapping="Wrap" Style="{StaticResource MetricLabel}"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabViewItem>
+                    </TabView>
+                </Grid>
+            </TabViewItem>
+            <TabViewItem x:Name="UsagePageTab" IsClosable="True" Visibility="Collapsed">
+                <Grid x:Name="UsageWebViewHost" SizeChanged="OnUsageWebViewHostSizeChanged"><WebView2 x:Name="UsageWebView"/></Grid>
+            </TabViewItem>
+        </TabView>
     </Grid>
 </Page>

@@ -18,6 +18,7 @@ internal sealed class TrayIconService : IDisposable
     private const uint NifMessage = 0x00000001;
     private const uint NifIcon = 0x00000002;
     private const uint NifTip = 0x00000004;
+    private const uint NifShowTip = 0x00000080;
     private const uint NimAdd = 0x00000000;
     private const uint NimModify = 0x00000001;
     private const uint NimDelete = 0x00000002;
@@ -25,6 +26,8 @@ internal sealed class TrayIconService : IDisposable
     private const uint NotifyIconVersion4 = 4;
     private const uint WmContextMenu = 0x007B;
     private const uint WmLButtonDblClk = 0x0203;
+    private const uint NinSelect = 0x0400;
+    private const uint NinKeySelect = 0x0401;
     private const uint WmRButtonUp = 0x0205;
     private const uint MfString = 0x00000000;
     private const uint MfSeparator = 0x00000800;
@@ -38,9 +41,16 @@ internal sealed class TrayIconService : IDisposable
     private readonly Func<Task> _openUsagePageAsync;
     private readonly Func<Task> _showSettingsAsync;
     private readonly Action _exit;
+    private readonly Action? _toggleFlyout;
     private readonly SubclassProcedure _subclassProcedure;
+    private readonly uint _taskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
+    private bool _usesVersion4;
+    private bool _iconAdded;
     private Icon? _currentIcon;
+    private UsageSnapshot _snapshot = UsageSnapshot.Unknown(DateTimeOffset.Now);
+    private TokenUsageSnapshot? _tokenSnapshot;
     private bool _disposed;
+    private readonly UsageAlertPolicy _alertPolicy = new();
 
     public TrayIconService(
         DispatcherQueue dispatcherQueue,
@@ -49,7 +59,8 @@ internal sealed class TrayIconService : IDisposable
         Func<Task> refreshAsync,
         Func<Task> openUsagePageAsync,
         Func<Task> showSettingsAsync,
-        Action exit)
+        Action exit,
+        Action? toggleFlyout = null)
     {
         _dispatcherQueue = dispatcherQueue;
         _windowHandle = windowHandle;
@@ -58,11 +69,11 @@ internal sealed class TrayIconService : IDisposable
         _openUsagePageAsync = openUsagePageAsync;
         _showSettingsAsync = showSettingsAsync;
         _exit = exit;
+        _toggleFlyout = toggleFlyout;
         _subclassProcedure = WindowProcedure;
 
         SetWindowSubclass(_windowHandle, _subclassProcedure, new UIntPtr(1), UIntPtr.Zero);
         SetIcon(TrayIconState.Unknown, AppText.AppName, NimAdd);
-        SetNotifyIconVersion();
     }
 
     public void Update(UsageSnapshot snapshot)
@@ -72,7 +83,32 @@ internal sealed class TrayIconService : IDisposable
             return;
         }
 
-        SetIcon(TrayIconStateResolver.Resolve(snapshot), BuildTooltip(snapshot), NimModify);
+        _snapshot = snapshot;
+        SetIcon(TrayIconStateResolver.Resolve(_snapshot, DateTimeOffset.Now), BuildTooltip(_snapshot, _tokenSnapshot), NimModify);
+        IReadOnlyList<UsageAlert> alerts = _alertPolicy.Evaluate(snapshot, DateTimeOffset.Now);
+        if (NotificationSettingsService.Enabled && alerts.Count > 0)
+        {
+            NotifyIconData notification = CreateNotifyIconData();
+            notification.uFlags = 0x10; // NIF_INFO
+            notification.szInfoTitle = AppText.AppName;
+            notification.szInfo = string.Join("\n", alerts.Select(alert =>
+                AppText.FormatResource(alert.Recovered ? "AlertRecovered" : "AlertLow",
+                    $"{alert.Bucket} · {(alert.WindowMinutes == 300 ? "5h" : alert.WindowMinutes == 10080 ? AppText.ShortWeeklyLimit : alert.WindowMinutes + "m")}", alert.Remaining)));
+            if (notification.szInfo.Length > 255) { notification.szInfo = notification.szInfo[..255]; }
+            notification.dwInfoFlags = 1 | 0x80; // NIIF_INFO | NIIF_RESPECT_QUIET_TIME
+            ShellNotifyIcon(NimModify, ref notification);
+        }
+    }
+
+    public void Update(TokenUsageSnapshot snapshot)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _tokenSnapshot = snapshot;
+        SetIcon(TrayIconStateResolver.Resolve(_snapshot, DateTimeOffset.Now), BuildTooltip(_snapshot, _tokenSnapshot), NimModify);
     }
 
     public void Dispose()
@@ -96,11 +132,16 @@ internal sealed class TrayIconService : IDisposable
         _currentIcon = nextIcon;
 
         NotifyIconData data = CreateNotifyIconData();
-        data.uFlags = NifMessage | NifIcon | NifTip;
+        data.uFlags = NifMessage | NifIcon | NifTip | NifShowTip;
         data.uCallbackMessage = CallbackMessage;
         data.hIcon = nextIcon.Handle;
         data.szTip = Truncate(tooltip);
-        ShellNotifyIcon(message, ref data);
+        bool adding = message == NimAdd || !_iconAdded;
+        _iconAdded = ShellNotifyIcon(adding ? NimAdd : message, ref data);
+        if (adding && _iconAdded)
+        {
+            SetNotifyIconVersion();
+        }
 
         oldIcon?.Dispose();
     }
@@ -109,23 +150,50 @@ internal sealed class TrayIconService : IDisposable
     {
         NotifyIconData data = CreateNotifyIconData();
         data.uVersion = NotifyIconVersion4;
-        ShellNotifyIcon(NimSetVersion, ref data);
+        _usesVersion4 = ShellNotifyIcon(NimSetVersion, ref data);
     }
 
     private IntPtr WindowProcedure(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr subclassId, UIntPtr refData)
     {
+        if (message == 0x0218 && wParam.ToInt64() is 7 or 18 && !_disposed)
+        {
+            Queue(() => _ = _refreshAsync());
+        }
+        if (_taskbarCreatedMessage != 0 && message == _taskbarCreatedMessage && !_disposed)
+        {
+            _iconAdded = false;
+            SetIcon(TrayIconStateResolver.Resolve(_snapshot, DateTimeOffset.Now), BuildTooltip(_snapshot, _tokenSnapshot), NimAdd);
+            return IntPtr.Zero;
+        }
+
         if (message == CallbackMessage)
         {
             uint eventCode = unchecked((uint)lParam.ToInt64());
+            if (_usesVersion4)
+            {
+                if ((eventCode >> 16) != IconId)
+                {
+                    return DefSubclassProc(hwnd, message, wParam, lParam);
+                }
+
+                eventCode &= 0xffff;
+            }
             if (eventCode is WmRButtonUp or WmContextMenu)
             {
                 ShowContextMenu();
                 return IntPtr.Zero;
             }
 
-            if (eventCode == WmLButtonDblClk)
+            if (eventCode is WmLButtonDblClk)
             {
                 Queue(_showWindow);
+                return IntPtr.Zero;
+            }
+
+            // A single click opens the compact usage flyout, like the system tray's own flyouts.
+            if (eventCode is NinSelect or NinKeySelect)
+            {
+                Queue(_toggleFlyout ?? _showWindow);
                 return IntPtr.Zero;
             }
         }
@@ -211,7 +279,7 @@ internal sealed class TrayIconService : IDisposable
         };
     }
 
-    private static string BuildTooltip(UsageSnapshot snapshot)
+    private static string BuildTooltip(UsageSnapshot snapshot, TokenUsageSnapshot? tokenSnapshot)
     {
         if (snapshot.FiveHourLimit is not null || snapshot.WeeklyLimit is not null)
         {
@@ -221,7 +289,19 @@ internal sealed class TrayIconService : IDisposable
             string weekly = snapshot.WeeklyLimit is null
                 ? $"{AppText.ShortWeeklyLimit} --"
                 : $"{AppText.ShortWeeklyLimit} {AppText.FormatCompactPercent(snapshot.WeeklyLimit.PercentRemaining)}";
-            return $"Codex {fiveHour} | {weekly}";
+            if (tokenSnapshot is null)
+            {
+                return $"Codex {fiveHour} | {weekly} | {AppText.FormatResource(snapshot.IsStale(DateTimeOffset.Now) ? "StaleAt" : "UpdatedAt", snapshot.CapturedAt.LocalDateTime)}";
+            }
+
+            string fiveHourTokens = tokenSnapshot.HasFiveHourWindow
+                ? AppText.FormatTokenCount(tokenSnapshot.FiveHourWindowTokens.Total)
+                : "--";
+            string weeklyTokens = tokenSnapshot.HasWeeklyWindow
+                ? AppText.FormatTokenCount(tokenSnapshot.WeeklyWindowTokens.Total)
+                : "--";
+            string updated = AppText.FormatResource(snapshot.IsStale(DateTimeOffset.Now) ? "StaleAt" : "UpdatedAt", snapshot.CapturedAt.LocalDateTime);
+            return $"Codex {fiveHour} {fiveHourTokens}T | {weekly} {weeklyTokens}T | {updated}";
         }
 
         if (snapshot.PercentRemaining is int percent)
@@ -248,6 +328,9 @@ internal sealed class TrayIconService : IDisposable
 
     [DllImport("comctl32.dll", SetLastError = true)]
     private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint RegisterWindowMessage(string message);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreatePopupMenu();

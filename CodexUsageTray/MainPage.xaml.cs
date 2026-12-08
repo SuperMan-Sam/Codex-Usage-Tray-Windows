@@ -17,80 +17,161 @@ public sealed partial class MainPage : Page
 {
     private static readonly TimeSpan UsageRenderTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan UsageRenderPollInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan UsageRefreshInterval = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan TokenRefreshInterval = TimeSpan.FromMinutes(1);
 
     private readonly UsagePageParser _parser = new();
     private readonly TokenUsageMeter _tokenUsageMeter = new();
-    private readonly DispatcherQueueTimer _refreshTimer;
+    private readonly CodexAppServerReader _structuredUsage = new();
+    private readonly DispatcherQueueTimer _usageRefreshTimer;
+    private readonly DispatcherQueueTimer _tokenRefreshTimer;
     private TrayIconService? _trayIcon;
-    private bool _isRefreshInProgress;
+    private bool _isUsageRefreshInProgress;
+    private bool _isTokenRefreshInProgress;
+    private bool _tokenRefreshPending;
+    private UsageSnapshot? _pendingTokenUsageSnapshot;
+    private readonly CancellationTokenSource _shutdownCancellation = new();
+    private bool _isShuttingDown;
     private bool _isWebViewReady;
+    private (TokenUsageWindow? FiveHour, TokenUsageWindow? Weekly) _lastTokenWindows;
 
     public MainPage()
     {
         InitializeComponent();
+        ViewModel.ClaudeLimitsEnabled = ClaudeLimitsSettingsService.Enabled;
+        OverviewPanel.ViewModel = ViewModel;
 
-        _refreshTimer = DispatcherQueue.CreateTimer();
-        _refreshTimer.Interval = TimeSpan.FromMinutes(1);
-        _refreshTimer.Tick += OnRefreshTimerTick;
+        _usageRefreshTimer = DispatcherQueue.CreateTimer();
+        _usageRefreshTimer.Interval = UsageRefreshInterval;
+        _usageRefreshTimer.Tick += OnUsageRefreshTimerTick;
+
+        _tokenRefreshTimer = DispatcherQueue.CreateTimer();
+        _tokenRefreshTimer.Interval = TokenRefreshInterval;
+        _tokenRefreshTimer.Tick += OnTokenRefreshTimerTick;
 
         Loaded += OnLoaded;
         LanguageSettingsService.LanguageChanged += OnLanguageChanged;
+        ClaudeLoginService.Completed += OnClaudeLoginCompleted;
         ApplyLocalization();
+        ViewModel.ApplySnapshot(UsageSnapshotCache.LoadOrUnknown());
     }
 
     public MainViewModel ViewModel { get; } = new();
 
     public event EventHandler<UsageSnapshot>? SnapshotChanged;
 
+    public event EventHandler<TokenUsageSnapshot>? TokenSnapshotChanged;
+
     internal void AttachTrayIcon(TrayIconService trayIcon)
     {
         _trayIcon = trayIcon;
         _trayIcon.Update(ViewModel.Snapshot);
+        _trayIcon.Update(ViewModel.TokenSnapshot);
     }
 
     public async Task RefreshAsync()
     {
-        if (_isRefreshInProgress)
+        await RefreshUsageAndTokenAsync(forceTokenRefresh: true);
+    }
+
+    // Token stats depend on the quota only through its reset windows; when those are unchanged the
+    // minute timer keeps tokens fresh, so automatic quota refreshes skip a second full token pass.
+    private async Task RefreshUsageAndTokenAsync(bool forceTokenRefresh = false)
+    {
+        if (_isShuttingDown || _isUsageRefreshInProgress)
         {
             return;
         }
 
-        _isRefreshInProgress = true;
+        _isUsageRefreshInProgress = true;
         ViewModel.IsRefreshing = true;
-        ViewModel.IsTokenRefreshing = true;
 
         try
         {
-            await EnsureWebViewAsync();
-            bool loaded = await NavigateToUsagePageAsync();
-            if (!loaded)
+            UsageSnapshot usageSnapshot = await _structuredUsage.ReadAsync(_shutdownCancellation.Token);
+            if (!usageSnapshot.HasLimits)
             {
-                UsageSnapshot unsupportedSnapshot = new("Login unsupported", string.Empty, string.Empty, null, DateTimeOffset.Now, UsageStatus.Unsupported);
-                ApplySnapshot(unsupportedSnapshot);
-                ApplyTokenSnapshot(await RefreshTokenUsageCoreAsync(unsupportedSnapshot));
-                return;
+                try
+                {
+                    await EnsureWebViewAsync();
+                    if (await NavigateToUsagePageAsync())
+                    {
+                        UsageSnapshot webSnapshot = await CaptureUsageSnapshotAsync();
+                        if (webSnapshot.HasLimits) { usageSnapshot = webSnapshot; }
+                        else if (webSnapshot.Status is UsageStatus.LoginRequired or UsageStatus.Unsupported)
+                        {
+                            usageSnapshot = webSnapshot with { RefreshError = webSnapshot.Status.ToString(), AccountKey = usageSnapshot.AccountKey };
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Web quota fallback failed: {0}", ex.GetType().Name);
+                }
             }
-
-            UsageSnapshot usageSnapshot = await CaptureUsageSnapshotAsync();
             ApplySnapshot(usageSnapshot);
-            ApplyTokenSnapshot(await RefreshTokenUsageCoreAsync(usageSnapshot));
+            await RefreshClaudeLimitsAsync();
+            if (forceTokenRefresh || !Equals(TokenWindowsFor(ViewModel.Snapshot), _lastTokenWindows))
+            {
+                await RefreshTokenUsageAsync(ViewModel.Snapshot);
+            }
         }
-        catch (Exception)
+        catch (OperationCanceledException) when (_isShuttingDown) { }
+        catch (Exception ex)
         {
-            UsageSnapshot unsupportedSnapshot = new("Login unsupported", string.Empty, string.Empty, null, DateTimeOffset.Now, UsageStatus.Unsupported);
-            ApplySnapshot(unsupportedSnapshot);
-            ApplyTokenSnapshot(await RefreshTokenUsageCoreAsync(unsupportedSnapshot));
+            System.Diagnostics.Trace.TraceWarning("Quota refresh failed: {0}", ex.GetType().Name);
+            ApplySnapshot(UsageSnapshot.Unknown(DateTimeOffset.Now) with { RefreshError = "NetworkError" });
         }
         finally
         {
             ViewModel.IsRefreshing = false;
+            _isUsageRefreshInProgress = false;
+        }
+    }
+
+    private async Task RefreshTokenUsageAsync(UsageSnapshot? usageSnapshot = null)
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _pendingTokenUsageSnapshot = usageSnapshot ?? ViewModel.Snapshot;
+        _tokenRefreshPending = true;
+        if (_isTokenRefreshInProgress)
+        {
+            return;
+        }
+
+        _isTokenRefreshInProgress = true;
+        ViewModel.IsTokenRefreshing = true;
+        try
+        {
+            do
+            {
+                _tokenRefreshPending = false;
+                TokenUsageSnapshot snapshot = await RefreshTokenUsageCoreAsync(_pendingTokenUsageSnapshot);
+                if (!_isShuttingDown && !_tokenRefreshPending && snapshot.Range == ViewModel.TokenRange)
+                {
+                    ApplyTokenSnapshot(snapshot);
+                }
+            }
+            while (!_isShuttingDown && _tokenRefreshPending);
+        }
+        catch (OperationCanceledException) when (_isShuttingDown)
+        {
+            // The app is exiting; no result should be delivered to its closed window.
+        }
+        finally
+        {
             ViewModel.IsTokenRefreshing = false;
-            _isRefreshInProgress = false;
+            _isTokenRefreshInProgress = false;
         }
     }
 
     public async Task OpenUsagePageAsync()
     {
+        UsagePageTab.Visibility = Visibility.Visible;
         ContentTabs.SelectedItem = UsagePageTab;
         ResizeUsageWebViewToHost();
         await EnsureWebViewAsync();
@@ -106,6 +187,8 @@ public sealed partial class MainPage : Page
         };
         startupCheckBox.Checked += (_, _) => StartupService.SetEnabled(true);
         startupCheckBox.Unchecked += (_, _) => StartupService.SetEnabled(false);
+        AutomationProperties.SetName(startupCheckBox, AppText.StartWithWindows);
+        AutomationProperties.SetAutomationId(startupCheckBox, "StartupSetting");
 
         List<LanguageOption> languageOptions = CreateLanguageOptions();
         ComboBox languageComboBox = new()
@@ -122,6 +205,8 @@ public sealed partial class MainPage : Page
                 LanguageSettingsService.SetMode(option.Mode);
             }
         };
+        AutomationProperties.SetName(languageComboBox, AppText.Language);
+        AutomationProperties.SetAutomationId(languageComboBox, "LanguageSetting");
 
         StackPanel languagePanel = new()
         {
@@ -142,8 +227,11 @@ public sealed partial class MainPage : Page
             Value = LanguageSettingsService.TaskbarFontSize,
             SmallChange = 0.5,
             LargeChange = 1.0,
-            Width = 220,
+            MaxWidth = 320,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
+        AutomationProperties.SetName(fontSizeSlider, AppText.TaskbarFontSize);
+        AutomationProperties.SetAutomationId(fontSizeSlider, "TaskbarFontSizeSetting");
         fontSizeSlider.ValueChanged += (_, args) =>
         {
             double fontSize = Math.Round(args.NewValue * 2, MidpointRounding.AwayFromZero) / 2;
@@ -166,61 +254,120 @@ public sealed partial class MainPage : Page
         content.Children.Add(languagePanel);
         content.Children.Add(fontSizePanel);
         content.Children.Add(startupCheckBox);
-        content.Children.Add(new TextBlock { Text = AppText.RefreshIntervalOneMinute });
-        content.Children.Add(new TextBlock { Text = $"{AppText.WebViewData}: {ViewModel.WebViewDataFolder}", TextWrapping = TextWrapping.WrapWholeWords });
-        content.Children.Add(new TextBlock { Text = AppText.NoCredentialFiles, TextWrapping = TextWrapping.WrapWholeWords });
+        ToggleSwitch alerts = new() { Header = AppText.Resource("Notifications"), IsOn = NotificationSettingsService.Enabled };
+        AutomationProperties.SetName(alerts, AppText.Resource("Notifications"));
+        AutomationProperties.SetAutomationId(alerts, "QuotaAlertsSetting");
+        ToolTipService.SetToolTip(alerts, AppText.Resource("NotificationsDetail"));
+        alerts.Toggled += (_, _) => NotificationSettingsService.SetEnabled(alerts.IsOn);
+        content.Children.Add(alerts);
+        ToggleSwitch claudeLimits = new() { Header = AppText.ClaudeLimitsSetting, IsOn = ClaudeLimitsSettingsService.Enabled };
+        AutomationProperties.SetName(claudeLimits, AppText.ClaudeLimitsSetting);
+        AutomationProperties.SetAutomationId(claudeLimits, "ClaudeLimitsSetting");
+        claudeLimits.Toggled += async (_, _) =>
+        {
+            ClaudeLimitsSettingsService.SetEnabled(claudeLimits.IsOn);
+            await RefreshClaudeLimitsAsync();
+        };
+        content.Children.Add(claudeLimits);
+        content.Children.Add(new TextBlock
+        {
+            Text = AppText.ClaudeLimitsSettingDetail,
+            TextWrapping = TextWrapping.Wrap,
+            Style = (Style)Application.Current.Resources["PanelMuted"],
+            FontSize = 12,
+        });
+        content.Children.Add(new TextBlock { Text = AppText.FormatResource("Version", AppVersion.Current) });
+
+        ScrollViewer settingsScroll = new()
+        {
+            Content = content,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            Padding = new Thickness(0, 0, 12, 4),
+        };
+        AutomationProperties.SetName(settingsScroll, AppText.Settings);
+        AutomationProperties.SetAutomationId(settingsScroll, "SettingsScrollViewer");
+        XamlRoot dialogRoot = XamlRoot;
+        void UpdateSettingsViewport(XamlRoot root, XamlRootChangedEventArgs? args)
+        {
+            // Reserve the native dialog title, margins and fixed Close button in effective pixels.
+            settingsScroll.MaxHeight = Math.Max(48, root.Size.Height - 200);
+            settingsScroll.MaxWidth = Math.Max(48, Math.Min(560, root.Size.Width - 96));
+        }
+        UpdateSettingsViewport(dialogRoot, null);
 
         ContentDialog dialog = new()
         {
             Title = AppText.Settings,
-            Content = content,
+            Content = settingsScroll,
             CloseButtonText = AppText.Close,
             XamlRoot = XamlRoot,
         };
 
-        await dialog.ShowAsync();
+        AutomationProperties.SetAutomationId(dialog, "SettingsDialog");
+        dialogRoot.Changed += UpdateSettingsViewport;
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            dialogRoot.Changed -= UpdateSettingsViewport;
+        }
     }
 
     public void Shutdown()
     {
-        _refreshTimer.Stop();
+        // Saving the scan cache keeps the next launch fast; give it a moment but never hang exit.
+        try { _tokenUsageMeter.FlushAsync().Wait(TimeSpan.FromSeconds(1)); }
+        catch (AggregateException) { }
+
+        _isShuttingDown = true;
+        _shutdownCancellation.Cancel();
+        _usageRefreshTimer.Stop();
+        _tokenRefreshTimer.Stop();
         LanguageSettingsService.LanguageChanged -= OnLanguageChanged;
+        ClaudeLoginService.Completed -= OnClaudeLoginCompleted;
     }
 
     private void ApplyLocalization()
     {
-        RefreshButton.Label = AppText.Refresh;
-        AutomationProperties.SetName(RefreshButton, AppText.RefreshUsageAutomationName);
-        OpenUsagePageButton.Label = AppText.OpenUsagePage;
-        AutomationProperties.SetName(OpenUsagePageButton, AppText.OpenUsagePageAutomationName);
-        SettingsButton.Label = AppText.Settings;
-        AutomationProperties.SetName(SettingsButton, AppText.OpenSettingsAutomationName);
-
-        PageTitleText.Text = AppText.CodexUsageTitle;
-        StatusLabel.Text = AppText.Status;
-        RemainingLabel.Text = AppText.Remaining;
-        FiveHourLimitLabel.Text = AppText.FiveHourLimit;
-        WeeklyLimitLabel.Text = AppText.WeeklyLimit;
-        UsedLabel.Text = AppText.Used;
-        ResetLabel.Text = AppText.Reset;
-        LastUpdatedLabel.Text = AppText.LastUpdated;
-        AutomationProperties.SetName(UsageWebView, AppText.OpenUsagePageAutomationName);
-        UsagePageTab.Header = AppText.OpenUsagePage;
-        TokenMeterTab.Header = AppText.TokenMeter;
-        TokenMeterTitleText.Text = AppText.TokenMeter;
-        TokenRangeLabel.Text = AppText.TokenRange;
+        SetCommand(RefreshButton, AppText.Refresh);
+        SetCommand(ExportButton, AppText.Resource("Export"));
+        SetCommand(OpenUsagePageButton, AppText.Resource("OfficialPage"));
+        SetCommand(SettingsButton, AppText.Settings);
+        PageTitleText.Text = AppText.Resource("MainTitle");
+        UsagePageTab.Header = AppText.Resource("OfficialPage");
+        TokenMeterTab.Header = AppText.Resource("Dashboard");
+        TokenOverviewTab.Header = AppText.TokenOverview;
+        TokenDiagnosticsTab.Header = AppText.TokenDiagnostics;
         TotalTokensLabel.Text = AppText.TotalTokens;
+        FastModeTokensLabel.Text = AppText.FastModeTokens;
+        WeeklyQuotaHistoryLabel.Text = AppText.WeeklyQuotaHistoryTitle;
         TokenCostLabel.Text = AppText.TokenCost;
-        FiveHourWindowTokensLabel.Text = AppText.FiveHourWindowTokens;
-        TokenBreakdownLabel.Text = AppText.TokenBreakdown;
-        TokenClientsLabel.Text = AppText.TokenClients;
-        TokenMetadataLabel.Text = AppText.TokenPricing;
-        TokenModelsLabel.Text = AppText.TokenModels;
+        FastModeNoteText.Text = AppText.FastModeNote;
+        WeeklyQuotaHistoryNoteText.Text = AppText.WeeklyQuotaHistoryNote;
+        RecentExpander.Header = AppText.Resource("Recent");
+        FilterButton.Content = AppText.Resource("Filter");
+        AutomationProperties.SetName(FilterButton, AppText.Resource("Filter"));
+        AutomationProperties.SetName(TokenRangeComboBox, AppText.TokenRange);
+        AutomationProperties.SetName(UsageWebView, AppText.OpenUsagePageAutomationName);
+        AutomationProperties.SetName(RecentExpander, AppText.Resource("Recent"));
+        ToolTipService.SetToolTip(FastMetric, AppText.FastModeNote);
+        ToolTipService.SetToolTip(HistoryMetric, AppText.WeeklyQuotaHistoryNote);
+        ToolTipService.SetToolTip(CostMetric, AppText.Resource("CostNote"));
         ApplyTokenRangeComboText();
-
         ViewModel.RefreshLocalization();
+        ApplyPanelLocalization();
         _trayIcon?.Update(ViewModel.Snapshot);
         CodexUsageWidgetProvider.UpdateAllFromSnapshot(ViewModel.Snapshot);
+    }
+
+    private static void SetCommand(AppBarButton button, string label)
+    {
+        button.Label = label;
+        AutomationProperties.SetName(button, label);
     }
 
     private void OnLanguageChanged(object? sender, EventArgs args)
@@ -231,17 +378,30 @@ public sealed partial class MainPage : Page
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
-        ContentTabs.SelectedItem = UsagePageTab;
+        ContentTabs.SelectedItem = TokenMeterTab;
+        TokenTabs.SelectedItem = TokenOverviewTab;
         ResizeUsageWebViewToHost();
-        await RefreshAsync();
-        ContentTabs.SelectedItem = UsagePageTab;
+        Task initialTokenRefresh = RefreshTokenUsageAsync();
+        await Task.WhenAll(initialTokenRefresh, RefreshUsageAndTokenAsync());
         ResizeUsageWebViewToHost();
-        _refreshTimer.Start();
+        if (!_isShuttingDown)
+        {
+            _usageRefreshTimer.Start();
+            _tokenRefreshTimer.Start();
+        }
     }
 
-    private async void OnRefreshTimerTick(DispatcherQueueTimer sender, object args)
+    private async void OnUsageRefreshTimerTick(DispatcherQueueTimer sender, object args)
     {
-        await RefreshAsync();
+        await RefreshUsageAndTokenAsync();
+    }
+
+    private async void OnTokenRefreshTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        ViewModel.RefreshLocalization();
+        _trayIcon?.Update(ViewModel.Snapshot);
+        SnapshotChanged?.Invoke(this, ViewModel.Snapshot);
+        await RefreshTokenUsageAsync();
     }
 
     private async void OnRefreshClicked(object sender, RoutedEventArgs e)
@@ -282,17 +442,15 @@ public sealed partial class MainPage : Page
             return;
         }
 
+        if (range == TokenUsageRange.Custom)
+        {
+            await ShowFiltersAsync(customDates: true);
+            return;
+        }
+        ViewModel.Filter = ViewModel.Filter with { From = null, Through = null };
         ViewModel.TokenRange = range;
         TokenMeterSettingsService.SetRange(range);
-        ViewModel.IsTokenRefreshing = true;
-        try
-        {
-            ApplyTokenSnapshot(await RefreshTokenUsageCoreAsync(ViewModel.Snapshot));
-        }
-        finally
-        {
-            ViewModel.IsTokenRefreshing = false;
-        }
+        await RefreshTokenUsageAsync(ViewModel.Snapshot);
     }
 
     private async Task EnsureWebViewAsync()
@@ -351,12 +509,17 @@ public sealed partial class MainPage : Page
 
     private async void OnCoreNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
-        if (_isRefreshInProgress || !args.IsSuccess)
+        if (_isUsageRefreshInProgress || !args.IsSuccess || (ViewModel.Snapshot.Source == "app-server" && ViewModel.Snapshot.HasLimits))
         {
             return;
         }
 
-        ApplySnapshot(await CaptureUsageSnapshotAsync());
+        try { ApplySnapshot(await CaptureUsageSnapshotAsync()); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Web quota refresh failed: {0}", ex.GetType().Name);
+            ApplySnapshot(UsageSnapshot.Unknown(DateTimeOffset.Now) with { RefreshError = "NetworkError" });
+        }
     }
 
     private async Task<UsageSnapshot> CaptureUsageSnapshotAsync()
@@ -365,7 +528,7 @@ public sealed partial class MainPage : Page
         UsageSnapshot latestSnapshot = UsageSnapshot.Unknown(startedAt);
         UsageSnapshot bestSnapshot = latestSnapshot;
 
-        while (DateTimeOffset.Now - startedAt < UsageRenderTimeout)
+        while (!_isShuttingDown && DateTimeOffset.Now - startedAt < UsageRenderTimeout)
         {
             string visibleText = await ReadVisiblePageTextAsync();
             latestSnapshot = _parser.Parse(visibleText, DateTimeOffset.Now);
@@ -497,6 +660,12 @@ public sealed partial class MainPage : Page
 
     private void ApplySnapshot(UsageSnapshot snapshot)
     {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        snapshot = UsageSnapshotState.Merge(ViewModel.Snapshot, snapshot);
         ViewModel.ApplySnapshot(snapshot);
         _trayIcon?.Update(snapshot);
         SnapshotChanged?.Invoke(this, snapshot);
@@ -506,14 +675,23 @@ public sealed partial class MainPage : Page
     {
         ViewModel.ApplyTokenSnapshot(snapshot);
         SelectTokenRange(snapshot.Range);
+        PanelRangeTitle.Text = $"{AppText.PanelRangeTitle} · {AppText.TokenRangeText(snapshot.Range)}";
+        _trayIcon?.Update(snapshot);
+        TokenSnapshotChanged?.Invoke(this, snapshot);
     }
+
+    private static (TokenUsageWindow? FiveHour, TokenUsageWindow? Weekly) TokenWindowsFor(UsageSnapshot snapshot) =>
+    (
+        UsageResetTimeFormatter.TryGetFiveHourWindow(snapshot, out TokenUsageWindow fiveHour) ? fiveHour : null,
+        UsageResetTimeFormatter.TryGetWeeklyWindow(snapshot, out TokenUsageWindow weekly) ? weekly : null
+    );
 
     private Task<TokenUsageSnapshot> RefreshTokenUsageCoreAsync(UsageSnapshot? usageSnapshot = null)
     {
-        TokenUsageWindow? fiveHourWindow = UsageResetTimeFormatter.TryGetFiveHourWindow(usageSnapshot ?? ViewModel.Snapshot, out TokenUsageWindow resolvedWindow)
-            ? resolvedWindow
-            : null;
-        return _tokenUsageMeter.RefreshAsync(ViewModel.TokenRange, AppPaths.PricingCacheFolder, fiveHourWindow);
+        (TokenUsageWindow? fiveHourWindow, TokenUsageWindow? weeklyWindow) = TokenWindowsFor(usageSnapshot ?? ViewModel.Snapshot);
+        _lastTokenWindows = (fiveHourWindow, weeklyWindow);
+        return _tokenUsageMeter.RefreshAsync(ViewModel.TokenRange, AppPaths.PricingCacheFolder, fiveHourWindow, weeklyWindow,
+            cancellationToken: _shutdownCancellation.Token, filter: ViewModel.Filter);
     }
 
     private void SelectTokenRange(TokenUsageRange range)

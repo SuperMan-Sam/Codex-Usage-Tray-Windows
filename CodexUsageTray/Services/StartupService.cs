@@ -6,8 +6,6 @@ internal static class StartupService
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "CodexUsageTray";
-    private const string LauncherScriptPath = @"F:\Tools\StartCodexUsageTray.ps1";
-    private const string LauncherCommandPath = @"F:\Tools\StartCodexUsageTray.cmd";
 
     public static bool IsEnabled()
     {
@@ -32,14 +30,15 @@ internal static class StartupService
     {
         get
         {
-            if (File.Exists(LauncherScriptPath))
+            // Development layouts keep the launcher above the build output.
+            // Resolve from this installation instead of another machine's drive path.
+            for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
             {
-                return $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{LauncherScriptPath}\"";
-            }
-
-            if (File.Exists(LauncherCommandPath))
-            {
-                return $"\"{LauncherCommandPath}\"";
+                string launcher = Path.Combine(directory.FullName, "StartCodexUsageTray.ps1");
+                if (File.Exists(launcher))
+                {
+                    return $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{launcher}\"";
+                }
             }
 
             string executablePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "CodexUsageTray.exe");

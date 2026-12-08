@@ -25,6 +25,7 @@ internal sealed class TaskbarWidgetService : IDisposable
     private const int WmEraseBackground = 0x0014;
     private const int WmDisplayChange = 0x007E;
     private const int WmSettingChange = 0x001A;
+    private const int WmDpiChanged = 0x02E0;
     private const int WmRButtonUp = 0x0205;
     private const int WmLButtonDblClk = 0x0203;
     private const int SwHide = 0;
@@ -34,6 +35,7 @@ internal sealed class TaskbarWidgetService : IDisposable
     private const uint MfSeparator = 0x00000800;
     private const uint TpmRightButton = 0x0002;
     private const uint TpmReturnCommand = 0x0100;
+    private const uint TpmBottomAlign = 0x0020;
     private const uint AbmGetTaskbarPos = 0x00000005;
     private const uint UlwAlpha = 0x00000002;
     private const byte AcSrcOver = 0x00;
@@ -44,33 +46,49 @@ internal sealed class TaskbarWidgetService : IDisposable
     private static ushort _windowClass;
 
     private readonly DispatcherQueue _dispatcherQueue;
+    private readonly IntPtr _ownerWindow;
     private readonly Action _showWindow;
     private readonly Func<Task> _refreshAsync;
     private readonly Func<Task> _openUsagePageAsync;
     private readonly Func<Task> _showSettingsAsync;
     private readonly Action _exit;
+    private readonly Action<int?> _toggleFlyout;
+    private readonly TaskbarModBridge _modBridge = new();
     private readonly DispatcherQueueTimer _positionTimer;
+    private CodexUsageTray.Core.Services.ClaudeLimitsSnapshot? _claudeLimits;
     private UsageSnapshot _snapshot = UsageSnapshot.Unknown(DateTimeOffset.Now);
     private IntPtr _windowHandle;
     private bool _disposed;
     private int _lastWidth;
     private int _lastHeight;
+    private double _dpiScale = 1;
+    private IntPtr _probedTaskbar;
+    private TaskbarButtons? _buttons;
+    private IReadOnlyList<CodexUsageTray.Core.Services.LiveSpeed.LiveOutputSpeed> _speeds = [];
+    private bool _buttonProbeRunning;
+    private long _lastButtonProbe;
 
     public TaskbarWidgetService(
         DispatcherQueue dispatcherQueue,
+        IntPtr ownerWindow,
         Action showWindow,
         Func<Task> refreshAsync,
         Func<Task> openUsagePageAsync,
         Func<Task> showSettingsAsync,
-        Action exit)
+        Action exit,
+        Action<int?> toggleFlyout)
     {
         _dispatcherQueue = dispatcherQueue;
+        _ownerWindow = ownerWindow;
         _showWindow = showWindow;
         _refreshAsync = refreshAsync;
         _openUsagePageAsync = openUsagePageAsync;
         _showSettingsAsync = showSettingsAsync;
         _exit = exit;
+        _toggleFlyout = toggleFlyout;
 
+        // The icon lookup asks the package manager; keep that off the UI thread (the mod path may need it first).
+        _ = Task.Run(ClientIconProvider.Warm);
         EnsureWindowClass();
         CreateWindow();
         LanguageSettingsService.LanguageChanged += OnLanguageChanged;
@@ -82,6 +100,32 @@ internal sealed class TaskbarWidgetService : IDisposable
         _positionTimer.Start();
 
         PositionWindow();
+    }
+
+    /// <summary>Official Claude limits (opt-in); when present the widget shows a row per client.</summary>
+    public void UpdateClaude(CodexUsageTray.Core.Services.ClaudeLimitsSnapshot? limits)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _claudeLimits = limits;
+        PositionWindow();
+        Invalidate();
+    }
+
+    /// <summary>The current output speed of each client that is answering; empty while neither is.</summary>
+    public void UpdateSpeeds(IReadOnlyList<CodexUsageTray.Core.Services.LiveSpeed.LiveOutputSpeed> speeds)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _speeds = speeds;
+        PositionWindow();
+        Invalidate();
     }
 
     public void Update(UsageSnapshot snapshot)
@@ -187,6 +231,15 @@ internal sealed class TaskbarWidgetService : IDisposable
             }
         }
 
+        // The Windhawk mod draws the usage inside the taskbar: hand it the rows and stay hidden. The window remains, as
+        // the mod's clicks arrive here.
+        if (_modBridge.IsModActive)
+        {
+            ShowWindow(_windowHandle, SwHide);
+            _modBridge.Publish(GetRows(), TaskbarRowsBuilder.BuildTooltip(_snapshot, _claudeLimits, _speeds, DateTimeOffset.Now));
+            return;
+        }
+
         IntPtr taskbarHandle = FindTaskbar();
         if (taskbarHandle == IntPtr.Zero)
         {
@@ -201,12 +254,13 @@ internal sealed class TaskbarWidgetService : IDisposable
         }
 
         int taskbarHeight = taskbarRect.Bottom - taskbarRect.Top;
-        if (taskbarHeight <= 0)
+        if (taskbarHeight <= 0 || taskbarHeight > taskbarRect.Right - taskbarRect.Left)
         {
             ShowWindow(_windowHandle, SwHide);
             return;
         }
 
+        _dpiScale = Math.Max(96, GetDpiForWindow(taskbarHandle)) / 96d;
         int trayLeft = taskbarRect.Right;
         IntPtr trayHandle = FindChildWindow(taskbarHandle, "TrayNotifyWnd");
         if (trayHandle != IntPtr.Zero && GetWindowRect(trayHandle, out Rect trayRect))
@@ -215,7 +269,7 @@ internal sealed class TaskbarWidgetService : IDisposable
         }
 
         int taskListRight = taskbarRect.Left;
-        foreach (string className in new[] { "MSTaskSwWClass", "ReBarWindow32" })
+        foreach (string className in new[] { "MSTaskSwWClass", "MSTaskListWClass", "ReBarWindow32" })
         {
             IntPtr taskListHandle = FindChildWindow(taskbarHandle, className);
             if (taskListHandle != IntPtr.Zero
@@ -226,30 +280,94 @@ internal sealed class TaskbarWidgetService : IDisposable
             }
         }
 
-        int margin = Math.Max(4, taskbarHeight / 8);
-        int availableLeft = taskListRight + margin;
-        int availableRight = trayLeft - margin;
-        int availableWidth = availableRight - availableLeft;
-        int maxHeight = Math.Max(20, taskbarHeight - (margin * 2));
-        double taskbarFontSize = LanguageSettingsService.TaskbarFontSize;
-        int desiredHeight = Math.Min(maxHeight, Math.Max(24, (int)Math.Ceiling((taskbarFontSize * 2) + 8)));
-        int desiredWidth = Math.Clamp(MeasureDesiredWidth(taskbarFontSize), 52, 130);
-
-        if (availableWidth < desiredWidth + 8)
+        // Windows 11 draws its buttons in XAML and the legacy windows above keep a stale size, so ask UI Automation where
+        // they really end. Until the first answer for this taskbar arrives, stay hidden rather than cover a button.
+        RequestButtonProbe(taskbarHandle);
+        if (_probedTaskbar != taskbarHandle)
         {
             ShowWindow(_windowHandle, SwHide);
             return;
         }
 
-        int width = Math.Min(desiredWidth, availableWidth);
-        int height = desiredHeight;
-        int screenX = availableRight - width;
+        if (_buttons is { } buttons)
+        {
+            taskListRight = Math.Max(taskListRight, buttons.Right);
+        }
+
+        int margin = Math.Max(4, taskbarHeight / 16);
+        double taskbarFontSize = LanguageSettingsService.TaskbarFontSize * _dpiScale;
+        int rowCount = Math.Max(2, GetRows().Count);
+        // Up to two rows keep the original inset; with speed rows as well, use nearly the full taskbar height.
+        int inset = rowCount <= 2 ? Math.Max(4, taskbarHeight / 8) : Math.Max(2, taskbarHeight / 28);
+        int maxHeight = Math.Max(20, taskbarHeight - (inset * 2));
+        int height = Math.Min(maxHeight, Math.Max(24, (int)Math.Ceiling((taskbarFontSize * rowCount) + 8)));
+        // Size the widget for the font CreateFittingFont will actually use; the rows' height caps it below the preferred size.
+        double drawnFontSize = Math.Clamp(Math.Min(taskbarFontSize, (height - 4) / (double)rowCount),
+            LanguageSettingsService.MinimumTaskbarFontSize * _dpiScale, LanguageSettingsService.MaximumTaskbarFontSize * _dpiScale);
+        int desiredWidth = Math.Clamp(MeasureDesiredWidth(drawnFontSize, height), (int)(40 * _dpiScale), (int)(160 * _dpiScale));
+        int smallestWidth = MeasureDesiredWidth(LanguageSettingsService.MinimumTaskbarFontSize * _dpiScale, height);
+
+        // Prefer the gap left of the Start/task group (after the Widgets button when it is there), which stays put while
+        // windows open and close; otherwise the gap before the notification area. Shrink the text into the gap, and hide
+        // rather than cover a taskbar button when even the smallest size does not fit.
+        int leftGapStart = (_buttons?.WidgetsRight ?? taskbarRect.Left) + margin;
+        int leftGapEnd = (_buttons?.GroupLeft ?? taskbarRect.Left) - margin;
+        int rightGapStart = taskListRight + margin;
+        int rightGapEnd = trayLeft - margin;
+        int width;
+        int screenX;
+        if (leftGapEnd - leftGapStart >= smallestWidth)
+        {
+            width = Math.Min(desiredWidth, leftGapEnd - leftGapStart);
+            screenX = leftGapStart;
+        }
+        else if (rightGapEnd - rightGapStart >= smallestWidth)
+        {
+            width = Math.Min(desiredWidth, rightGapEnd - rightGapStart);
+            screenX = rightGapEnd - width;
+        }
+        else
+        {
+            ShowWindow(_windowHandle, SwHide);
+            return;
+        }
+
         int screenY = taskbarRect.Top + ((taskbarHeight - height) / 2);
 
         _lastWidth = width;
         _lastHeight = height;
         SetWindowPos(_windowHandle, new IntPtr(-1), screenX, screenY, width, height, SwpShowWindow | SwpNoActivate);
         RenderLayered(screenX, screenY, width, height);
+    }
+
+    /// <summary>Re-reads where the taskbar buttons are, at most every two seconds, off the UI thread.</summary>
+    private void RequestButtonProbe(IntPtr taskbarHandle)
+    {
+        long now = Environment.TickCount64;
+        if (_buttonProbeRunning || (taskbarHandle == _probedTaskbar && now - _lastButtonProbe < 2000))
+        {
+            return;
+        }
+
+        _buttonProbeRunning = true;
+        _lastButtonProbe = now;
+        _ = Task.Run(() =>
+        {
+            ClientIconProvider.Warm();
+            return TaskbarButtonProbe.Find(taskbarHandle);
+        }).ContinueWith(task => _dispatcherQueue.TryEnqueue(() =>
+        {
+            _buttonProbeRunning = false;
+            TaskbarButtons? buttons = task.IsCompletedSuccessfully ? task.Result : null;
+            if (_disposed || (taskbarHandle == _probedTaskbar && buttons == _buttons))
+            {
+                return;
+            }
+
+            _probedTaskbar = taskbarHandle;
+            _buttons = buttons;
+            PositionWindow();
+        }), TaskScheduler.Default);
     }
 
     private static bool TryGetTaskbarRect(IntPtr taskbarHandle, out Rect rect)
@@ -260,7 +378,7 @@ internal sealed class TaskbarWidgetService : IDisposable
             hWnd = taskbarHandle,
         };
 
-        if (SHAppBarMessage(AbmGetTaskbarPos, ref data) != IntPtr.Zero)
+        if (taskbarHandle == FindWindow("Shell_TrayWnd", null) && SHAppBarMessage(AbmGetTaskbarPos, ref data) != IntPtr.Zero)
         {
             rect = data.rc;
             return true;
@@ -337,43 +455,94 @@ internal sealed class TaskbarWidgetService : IDisposable
 
     private void DrawStackedUsage(Graphics graphics, int width, int height)
     {
-        (string fiveHourText, string weeklyText, int fiveHourPercent, int weeklyPercent) = GetStackedUsageText();
-
-        using Font font = CreateFittingFont(graphics, width, height, fiveHourText, weeklyText);
-        using SolidBrush fiveHourBrush = new(GetAccentColor(fiveHourPercent));
-        using SolidBrush weeklyBrush = new(GetAccentColor(weeklyPercent));
-
-        DrawCenteredLine(graphics, fiveHourText, font, fiveHourBrush, new RectangleF(3, 1, width - 6, height / 2.0f));
-        DrawCenteredLine(graphics, weeklyText, font, weeklyBrush, new RectangleF(3, height / 2.0f - 1, width - 6, height / 2.0f));
+        IReadOnlyList<TaskbarRow> rows = GetRows();
+        using Font font = CreateFittingFont(graphics, width, height, rows.Count, font => MeasureRows(graphics, font, height, rows).Width);
+        DrawRows(graphics, rows, font, width, height);
     }
 
-    private (string FiveHourText, string WeeklyText, int FiveHourPercent, int WeeklyPercent) GetStackedUsageText()
-    {
-        int fiveHourPercent = _snapshot.FiveHourLimit?.PercentRemaining ?? _snapshot.PercentRemaining ?? -1;
-        int weeklyPercent = _snapshot.WeeklyLimit?.PercentRemaining ?? -1;
+    private IReadOnlyList<TaskbarRow> GetRows() => TaskbarRowsBuilder.Build(_snapshot, _claudeLimits, _speeds, DateTimeOffset.Now);
 
-        return (
-            $"{AppText.TaskbarFiveHourLabel}{FormatCompactPercent(fiveHourPercent)}",
-            $"{AppText.TaskbarWeeklyLabel}{FormatCompactPercent(weeklyPercent)}",
-            fiveHourPercent,
-            weeklyPercent);
+    // A lead slot (app icon, or a name when the icon is unavailable), then right-aligned columns that line up across rows.
+    // A spanning row (the speed) uses the whole width after the lead instead.
+    private static RowsLayout MeasureRows(Graphics graphics, Font font, int height, IReadOnlyList<TaskbarRow> rows)
+    {
+        using StringFormat format = TypographicFormat();
+        float Measure(string text) => text.Length == 0 ? 0 : graphics.MeasureString(text, font, int.MaxValue, format).Width;
+        float icon = Math.Min(height / (float)rows.Count - 2, font.Size * 1.3f);
+        float lead = rows.Max(row => row.IconClient is { } client && ClientIconProvider.Get(client, (int)Math.Round(icon)) is not null ? icon : Measure(row.Lead));
+        List<TaskbarRow> gridRows = rows.Where(row => !row.Spans).ToList();
+        int count = gridRows.Select(row => row.Cells.Count).DefaultIfEmpty(0).Max();
+        float[] columns = Enumerable.Range(0, count)
+            .Select(column => gridRows.Where(row => column < row.Cells.Count).Select(row => Measure(row.Cells[column].Text)).DefaultIfEmpty(0).Max())
+            .ToArray();
+        float span = rows.Where(row => row.Spans).Select(row => Measure(row.Cells[0].Text)).DefaultIfEmpty(0).Max();
+        return new RowsLayout(icon, lead, font.Size * 0.4f, columns, span);
     }
 
-    private int MeasureDesiredWidth(double fontSize)
+    private static void DrawRows(Graphics graphics, IReadOnlyList<TaskbarRow> rows, Font font, int width, int height)
     {
-        (string fiveHourText, string weeklyText, _, _) = GetStackedUsageText();
+        RowsLayout layout = MeasureRows(graphics, font, height, rows);
+        float rowHeight = height / (float)rows.Count;
+        float left = Math.Max(3, (width - layout.Width) / 2);
+        float bodyLeft = left + layout.Lead + layout.Gap;
+        using StringFormat rightAligned = TypographicFormat();
+        rightAligned.Alignment = StringAlignment.Far;
+        rightAligned.LineAlignment = StringAlignment.Center;
+        using StringFormat leftAligned = TypographicFormat();
+        leftAligned.LineAlignment = StringAlignment.Center;
+        using SolidBrush labelBrush = new(Color.FromArgb(210, 210, 210));
+        graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
+        for (int index = 0; index < rows.Count; index++)
+        {
+            TaskbarRow row = rows[index];
+            // Nudge the outer rows towards the middle, as the original two-line layout did.
+            float top = index * rowHeight + (index == 0 ? 1 : index == rows.Count - 1 ? -1 : 0);
+            if (row.IconClient is { } client && ClientIconProvider.Get(client, (int)Math.Round(layout.Icon)) is { } icon)
+            {
+                graphics.DrawImage(icon, new RectangleF(left + (layout.Lead - layout.Icon) / 2, top + (rowHeight - layout.Icon) / 2, layout.Icon, layout.Icon));
+            }
+            else
+            {
+                graphics.DrawString(row.Lead, font, labelBrush, new RectangleF(left, top, layout.Lead + 1, rowHeight), leftAligned);
+            }
+
+            if (row.Spans)
+            {
+                using SolidBrush brush = new(ToneColor(row.Cells[0].Tone));
+                graphics.DrawString(row.Cells[0].Text, font, brush, new RectangleF(bodyLeft, top, layout.Body + 1, rowHeight), rightAligned);
+                continue;
+            }
+
+            float x = bodyLeft + layout.Body - layout.ColumnsWidth;
+            for (int column = 0; column < layout.Columns.Length; column++)
+            {
+                float columnWidth = layout.Columns[column];
+                if (columnWidth <= 0)
+                {
+                    continue;
+                }
+
+                if (column < row.Cells.Count)
+                {
+                    using SolidBrush brush = new(ToneColor(row.Cells[column].Tone));
+                    graphics.DrawString(row.Cells[column].Text, font, brush, new RectangleF(x, top, columnWidth + 1, rowHeight), rightAligned);
+                }
+
+                x += columnWidth + layout.Gap;
+            }
+        }
+    }
+
+    private int MeasureDesiredWidth(double fontSize, int height)
+    {
         try
         {
             using Bitmap bitmap = new(1, 1);
             using Graphics graphics = Graphics.FromImage(bitmap);
             using Font font = new("Segoe UI", (float)fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
-            using StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone();
-            format.FormatFlags |= StringFormatFlags.NoWrap;
-
-            float fiveHourWidth = graphics.MeasureString(fiveHourText, font, int.MaxValue, format).Width;
-            float weeklyWidth = graphics.MeasureString(weeklyText, font, int.MaxValue, format).Width;
-            return (int)Math.Ceiling(Math.Max(fiveHourWidth, weeklyWidth) + 12);
+            return (int)Math.Ceiling(MeasureRows(graphics, font, height, GetRows()).Width + 12);
         }
         catch
         {
@@ -381,22 +550,18 @@ internal sealed class TaskbarWidgetService : IDisposable
         }
     }
 
-    private static Font CreateFittingFont(Graphics graphics, int width, int height, string firstLine, string secondLine)
+    private Font CreateFittingFont(Graphics graphics, int width, int height, int rowCount, Func<Font, float> contentWidth)
     {
-        const float MinimumFontSize = (float)LanguageSettingsService.MinimumTaskbarFontSize;
-        float preferredFontSize = (float)LanguageSettingsService.TaskbarFontSize;
-        const float MaximumFontSize = (float)LanguageSettingsService.MaximumTaskbarFontSize;
-        float maximumFontSize = Math.Clamp(Math.Min(preferredFontSize, (height - 4) / 2.0f), MinimumFontSize, MaximumFontSize);
-        using StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone();
-        format.FormatFlags |= StringFormatFlags.NoWrap;
+        float MinimumFontSize = (float)(LanguageSettingsService.MinimumTaskbarFontSize * _dpiScale);
+        float preferredFontSize = (float)(LanguageSettingsService.TaskbarFontSize * _dpiScale);
+        float MaximumFontSize = (float)(LanguageSettingsService.MaximumTaskbarFontSize * _dpiScale);
+        float maximumFontSize = Math.Clamp(Math.Min(preferredFontSize, (height - 4) / (float)Math.Max(2, rowCount)), MinimumFontSize, MaximumFontSize);
         float availableWidth = Math.Max(1, width - 8);
 
         for (float size = maximumFontSize; size >= MinimumFontSize; size -= 0.5f)
         {
             Font candidate = new("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
-            SizeF firstSize = graphics.MeasureString(firstLine, candidate, int.MaxValue, format);
-            SizeF secondSize = graphics.MeasureString(secondLine, candidate, int.MaxValue, format);
-            if (firstSize.Width <= availableWidth && secondSize.Width <= availableWidth)
+            if (contentWidth(candidate) <= availableWidth)
             {
                 return candidate;
             }
@@ -407,36 +572,38 @@ internal sealed class TaskbarWidgetService : IDisposable
         return new Font("Segoe UI", MinimumFontSize, FontStyle.Bold, GraphicsUnit.Pixel);
     }
 
-    private static void DrawCenteredLine(Graphics graphics, string text, Font font, Brush brush, RectangleF bounds)
+    private static StringFormat TypographicFormat()
     {
-        using StringFormat format = new()
+        StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone();
+        // Three rows can be shorter than a line box; the glyphs still fit, so don't let GDI+ clip them.
+        format.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.NoClip;
+        return format;
+    }
+
+    private readonly record struct RowsLayout(float Icon, float Lead, float Gap, float[] Columns, float Span)
+    {
+        public float ColumnsWidth => Columns.Sum() + Gap * Math.Max(0, Columns.Count(width => width > 0) - 1);
+
+        public float Body => Math.Max(ColumnsWidth, Span);
+
+        public float Width => Lead + Gap + Body;
+    }
+
+    // On the widget's own dark background. Speed is not a level, so it gets a neutral blue instead of green/amber/red.
+    private static Color ToneColor(TaskbarTone tone)
+    {
+        return tone switch
         {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap,
-            Trimming = StringTrimming.None,
-        };
-
-        graphics.DrawString(text, font, brush, bounds, format);
-    }
-
-    private static string FormatCompactPercent(int percent)
-    {
-        return percent >= 0 ? $"{percent}%" : "--";
-    }
-
-    private static Color GetAccentColor(int percent)
-    {
-        return percent switch
-        {
-            < 0 => Color.FromArgb(150, 150, 150),
-            <= 10 => Color.FromArgb(239, 68, 68),
-            <= 20 => Color.FromArgb(245, 184, 70),
-            _ => Color.FromArgb(34, 197, 94),
+            TaskbarTone.Critical => Color.FromArgb(239, 68, 68),
+            TaskbarTone.Warning => Color.FromArgb(245, 184, 70),
+            TaskbarTone.Good => Color.FromArgb(34, 197, 94),
+            TaskbarTone.Speed => Color.FromArgb(125, 180, 255),
+            _ => Color.FromArgb(150, 150, 150),
         };
     }
 
-    private void ShowContextMenu()
+    /// <param name="aboveY">Screen y the menu's bottom edge sits on (the taskbar's top, from the mod); null opens at the cursor.</param>
+    private void ShowContextMenu(int? aboveY = null)
     {
         IntPtr menu = CreatePopupMenu();
         if (menu == IntPtr.Zero)
@@ -453,8 +620,16 @@ internal sealed class TaskbarWidgetService : IDisposable
             AppendMenu(menu, MfString, ExitCommand, AppText.Exit);
 
             GetCursorPos(out Point point);
+            uint flags = TpmRightButton | TpmReturnCommand;
+            if (aboveY is int top)
+            {
+                // Like the tray's menus: above the taskbar, at the cursor's x.
+                point.Y = top;
+                flags |= TpmBottomAlign;
+            }
+
             SetForegroundWindow(_windowHandle);
-            uint command = TrackPopupMenu(menu, TpmRightButton | TpmReturnCommand, point.X, point.Y, 0, _windowHandle, IntPtr.Zero);
+            uint command = TrackPopupMenu(menu, flags, point.X, point.Y, 0, _windowHandle, IntPtr.Zero);
             DispatchMenuCommand(command);
         }
         finally
@@ -478,6 +653,31 @@ internal sealed class TaskbarWidgetService : IDisposable
                 break;
             case ExitCommand:
                 Queue(_exit);
+                break;
+        }
+    }
+
+    /// <summary>A click on the mod's element in the taskbar, which behaves like the tray icon.</summary>
+    private void HandleModCommand(TaskbarModCommand command, IntPtr position)
+    {
+        // The element's centre x and the taskbar's top edge in screen pixels, as signed 16-bit halves (negative on a monitor
+        // left of or above the primary).
+        int anchorX = unchecked((short)(position.ToInt64() & 0xFFFF));
+        int anchorY = unchecked((short)((position.ToInt64() >> 16) & 0xFFFF));
+        switch (command)
+        {
+            case TaskbarModCommand.PresenceChanged:
+                _modBridge.Recheck();
+                PositionWindow();
+                break;
+            case TaskbarModCommand.Click:
+                Queue(() => _toggleFlyout(anchorX));
+                break;
+            case TaskbarModCommand.RightClick:
+                ShowContextMenu(anchorY);
+                break;
+            case TaskbarModCommand.DoubleClick:
+                Queue(_showWindow);
                 break;
         }
     }
@@ -558,6 +758,12 @@ internal sealed class TaskbarWidgetService : IDisposable
             return DefWindowProc(hwnd, message, wParam, lParam);
         }
 
+        if ((uint)message == TaskbarModBridge.CommandMessage)
+        {
+            service.HandleModCommand((TaskbarModCommand)wParam.ToInt64(), lParam);
+            return IntPtr.Zero;
+        }
+
         switch (message)
         {
             case WmPaint:
@@ -573,6 +779,7 @@ internal sealed class TaskbarWidgetService : IDisposable
                 return new IntPtr(1);
             case WmDisplayChange:
             case WmSettingChange:
+            case WmDpiChanged:
                 service.PositionWindow();
                 service.Invalidate();
                 return IntPtr.Zero;
@@ -587,9 +794,17 @@ internal sealed class TaskbarWidgetService : IDisposable
         }
     }
 
-    private static IntPtr FindTaskbar()
+    private IntPtr FindTaskbar()
     {
-        return FindWindow("Shell_TrayWnd", null);
+        IntPtr primary = FindWindow("Shell_TrayWnd", null);
+        IntPtr monitor = MonitorFromWindow(_ownerWindow, 2);
+        if (primary != IntPtr.Zero && MonitorFromWindow(primary, 2) == monitor) { return primary; }
+        IntPtr secondary = IntPtr.Zero;
+        while ((secondary = FindWindowEx(IntPtr.Zero, secondary, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+        {
+            if (MonitorFromWindow(secondary, 2) == monitor) { return secondary; }
+        }
+        return primary;
     }
 
     private static IntPtr FindChildWindow(IntPtr parent, string className)
@@ -643,6 +858,12 @@ internal sealed class TaskbarWidgetService : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool InvalidateRect(IntPtr hwnd, IntPtr rect, bool erase);

@@ -1,5 +1,15 @@
 # Third-Party Notices
 
+## SQLite / SourceGear.sqlite3
+
+The native SQLite runtime is distributed through the SourceGear.sqlite3 NuGet package.
+SQLite is in the public domain: https://sqlite.org/copyright.html
+
+## SQLitePCLRaw
+
+SQLitePCLRaw provides the managed/native SQLite bridge and initialization.
+Repository and Apache-2.0 license: https://github.com/ericsink/SQLitePCL.raw
+
 ## tokscale
 
 Parts of the token metering behavior, client compatibility list, local session log conventions, and pricing-cache approach are based on tokscale.

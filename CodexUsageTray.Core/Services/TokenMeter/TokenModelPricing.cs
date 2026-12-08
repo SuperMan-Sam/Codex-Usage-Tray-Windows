@@ -48,4 +48,7 @@ public sealed class TokenModelPricing
 
     [JsonPropertyName("cache_creation_input_token_cost_above_200k_tokens")]
     public decimal? CacheCreationInputTokenCostAbove200KTokens { get; set; }
+
+    [JsonPropertyName("cache_creation_input_token_cost_above_1hr")]
+    public decimal? CacheCreationInputTokenCostAbove1Hr { get; set; }
 }

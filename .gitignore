@@ -31,3 +31,17 @@ BundleArtifacts/
 /CodexUsageTray/[Ww]eb[Vv]iew2/
 /CodexUsageTray/[Pp]ricing/
 /CodexUsageTray/settings.json
+
+# Local credentials and diagnostic data
+.env
+.env.*
+!.env.example
+auth.json
+.credentials.json
+*.pem
+*.key
+*.log
+*.jsonl
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

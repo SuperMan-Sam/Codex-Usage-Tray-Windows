@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
 using CodexUsageTray.Core.Models;
 using Microsoft.Data.Sqlite;
 
@@ -72,13 +73,24 @@ public sealed class TokenUsageFileParser
         "workspace_key", "workspaceKey", "workspace", "cwd", "project_path", "projectPath", "repo", "root"
     ];
 
+    /// <summary>
+    /// Bump a client's version when its parsing changes; only that client's cached files are then reparsed.
+    /// codex 2: session id only from session_meta. claude 2: request dedupe, cache-exclusive input, 1h cache writes.
+    /// </summary>
+    public static int ParserVersion(string clientId) => clientId.ToLowerInvariant() switch
+    {
+        "codex" => 2,
+        "claude" => 2,
+        _ => 1,
+    };
+
     public TokenFileParseResult ParseFile(TokenClientDefinition client, string path)
     {
         try
         {
             if (string.Equals(client.Id, "codex", StringComparison.OrdinalIgnoreCase))
             {
-                return new TokenFileParseResult(ParseCodexJsonLinesFile(client, path), true);
+                return ParseCodexJsonLinesFile(client, path);
             }
 
             string extension = Path.GetExtension(path);
@@ -118,16 +130,58 @@ public sealed class TokenUsageFileParser
             || string.Equals(Path.GetExtension(path), ".jsonl", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static IReadOnlyList<TokenUsageEntry> ParseCodexJsonLinesFile(TokenClientDefinition client, string path)
+    private static StreamReader OpenSharedText(string path)
     {
-        List<TokenUsageEntry> entries = [];
-        string sessionId = Path.GetFileNameWithoutExtension(path);
-        string model = "unknown";
-        string provider = string.Empty;
-        string? workspace = null;
-        CodexTotals? previousTotals = null;
+        FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return new StreamReader(stream);
+    }
 
-        foreach (string line in File.ReadLines(path))
+    private static IEnumerable<string> ReadSharedLines(string path)
+    {
+        using StreamReader reader = OpenSharedText(path);
+        while (reader.ReadLine() is { } line)
+        {
+            yield return line;
+        }
+    }
+
+    public TokenFileParseResult ParseCodexIncrement(TokenClientDefinition client, string path, CodexParseCheckpoint? checkpoint)
+    {
+        try { return ParseCodexJsonLinesFile(client, path, checkpoint); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new TokenFileParseResult(Array.Empty<TokenUsageEntry>(), false, ex.GetType().Name);
+        }
+    }
+
+    private static TokenFileParseResult ParseCodexJsonLinesFile(TokenClientDefinition client, string path, CodexParseCheckpoint? checkpoint = null)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        long length = stream.Length;
+        if (checkpoint is not null && (length < checkpoint.Offset
+            || checkpoint.CreationTimeUtc != File.GetCreationTimeUtc(path)
+            || checkpoint.PrefixHash != HashRegion(stream, 0, Math.Min(4096, checkpoint.Offset))
+            || checkpoint.TailHash != HashRegion(stream, Math.Max(0, checkpoint.Offset - 4096), Math.Min(4096, checkpoint.Offset))))
+        {
+            checkpoint = null;
+        }
+
+        long start = checkpoint?.Offset ?? 0;
+        stream.Position = start;
+        using StreamReader reader = new(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: start == 0, leaveOpen: true);
+        CodexParserState? state = checkpoint?.State;
+        List<TokenUsageEntry> entries = [];
+        WeeklyQuotaSampleCollector weeklyQuota = new();
+        string sessionId = state?.SessionId ?? Path.GetFileNameWithoutExtension(path);
+        string model = state?.Model ?? "unknown";
+        string provider = state?.Provider ?? string.Empty;
+        string? workspace = state?.Workspace;
+        CodexTotals? previousTotals = state?.PreviousTotals;
+        string? threadId = state?.ThreadId;
+        string? turnId = state?.TurnId;
+        string? requestedServiceTier = state?.RequestedServiceTier;
+
+        while (reader.ReadLine() is string line)
         {
             if (string.IsNullOrWhiteSpace(line))
             {
@@ -146,7 +200,30 @@ public sealed class TokenUsageFileParser
                     continue;
                 }
 
-                sessionId = FindStringDeep(payload, SessionNames, maxDepth: 1) ?? sessionId;
+                if (rootType == "session_meta")
+                {
+                    threadId = FindStringDeep(payload, ["id"], maxDepth: 0);
+                }
+
+                string? eventType = FindStringDeep(payload, ["type"], maxDepth: 0);
+                if (rootType == "event_msg" && eventType == "token_count")
+                {
+                    // Quota-only updates and duplicate token totals still carry newer usage.
+                    weeklyQuota.Observe(root, payload);
+                }
+                if (rootType == "turn_context" || (rootType == "event_msg" && eventType == "task_started"))
+                {
+                    turnId = FindStringDeep(payload, ["turn_id"], maxDepth: 0);
+                    // Missing fields must not inherit a previous turn's Fast setting.
+                    requestedServiceTier = FindStringDeep(payload, ["service_tier"], maxDepth: 0);
+                }
+
+                // One rollout file is one session; other payloads carry their own item ids (msg_, rs_, ctco_...).
+                if (rootType == "session_meta")
+                {
+                    sessionId = FindStringDeep(payload, SessionNames, maxDepth: 1) ?? sessionId;
+                }
+
                 model = FindStringDeep(payload, ModelNames, maxDepth: 3) ?? model;
                 provider = FindStringDeep(payload, ProviderNames, maxDepth: 2) ?? provider;
                 workspace = FindStringDeep(payload, WorkspaceNames, maxDepth: 2) ?? workspace;
@@ -199,7 +276,12 @@ public sealed class TokenUsageFileParser
                     FindStringDeep(payload, ["agent", "agent_name", "agentName", "agent_nickname"], maxDepth: 2),
                     null,
                     null,
-                    path));
+                    path)
+                {
+                    CodexThreadId = threadId,
+                    TurnId = turnId,
+                    RequestedServiceTier = requestedServiceTier,
+                });
             }
             catch (JsonException)
             {
@@ -207,14 +289,45 @@ public sealed class TokenUsageFileParser
             }
         }
 
-        return entries;
+        long end = stream.Position;
+        CodexParseCheckpoint? next = null;
+        // Only checkpoint a complete line boundary. A partially written tail is reparsed
+        // on the next file change, including valid JSON without a final newline.
+        if (end > 0)
+        {
+            stream.Position = end - 1;
+            if (stream.ReadByte() == '\n')
+            {
+                next = new CodexParseCheckpoint(end, File.GetCreationTimeUtc(path),
+                    HashRegion(stream, 0, Math.Min(4096, end)),
+                    HashRegion(stream, Math.Max(0, end - 4096), Math.Min(4096, end)),
+                    new CodexParserState(sessionId, model, provider, workspace, previousTotals, threadId, turnId, requestedServiceTier));
+            }
+        }
+
+        return new TokenFileParseResult(entries, true)
+        {
+            WeeklyQuotaSamples = weeklyQuota.Samples,
+            Checkpoint = next,
+            Resumed = checkpoint is not null,
+            BytesRead = Math.Max(0, end - start) + (checkpoint is null ? 0 : Math.Min(8192, checkpoint.Offset * 2)),
+        };
+    }
+
+    private static string HashRegion(FileStream stream, long position, long count)
+    {
+        stream.Position = position;
+        byte[] bytes = new byte[(int)count];
+        stream.ReadExactly(bytes);
+        return Convert.ToHexString(SHA256.HashData(bytes));
     }
 
     private static IReadOnlyList<TokenUsageEntry> ParseJsonLinesFile(TokenClientDefinition client, string path)
     {
         List<TokenUsageEntry> entries = [];
+        HashSet<string> seenRequests = new(StringComparer.Ordinal);
         int lineNumber = 0;
-        foreach (string line in File.ReadLines(path))
+        foreach (string line in ReadSharedLines(path))
         {
             lineNumber++;
             if (string.IsNullOrWhiteSpace(line))
@@ -225,6 +338,12 @@ public sealed class TokenUsageFileParser
             try
             {
                 using JsonDocument document = JsonDocument.Parse(line);
+                // Claude Code writes one line per content block, each repeating the same message usage.
+                if (TryGetClaudeRequestKey(document.RootElement, out string requestKey) && !seenRequests.Add(requestKey))
+                {
+                    continue;
+                }
+
                 ExtractEntries(document.RootElement, client, path, $"{Path.GetFileNameWithoutExtension(path)}:{lineNumber}", entries);
             }
             catch (JsonException)
@@ -236,9 +355,25 @@ public sealed class TokenUsageFileParser
         return entries;
     }
 
+    private static bool TryGetClaudeRequestKey(JsonElement root, out string key)
+    {
+        key = string.Empty;
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("message", out JsonElement message) || message.ValueKind != JsonValueKind.Object
+            || !message.TryGetProperty("id", out JsonElement id) || id.ValueKind != JsonValueKind.String
+            || !message.TryGetProperty("usage", out JsonElement usage) || usage.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        string? requestId = root.TryGetProperty("requestId", out JsonElement request) && request.ValueKind == JsonValueKind.String ? request.GetString() : null;
+        key = $"{id.GetString()}:{requestId}";
+        return true;
+    }
+
     private static IReadOnlyList<TokenUsageEntry> ParseJsonFile(TokenClientDefinition client, string path)
     {
-        using FileStream stream = File.OpenRead(path);
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using JsonDocument document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowTrailingCommas = true });
         List<TokenUsageEntry> entries = [];
         ExtractEntries(document.RootElement, client, path, Path.GetFileNameWithoutExtension(path), entries);
@@ -248,7 +383,7 @@ public sealed class TokenUsageFileParser
     private static IReadOnlyList<TokenUsageEntry> ParseCsvFile(TokenClientDefinition client, string path)
     {
         List<TokenUsageEntry> entries = [];
-        using StreamReader reader = File.OpenText(path);
+        using StreamReader reader = OpenSharedText(path);
         string? headerLine = reader.ReadLine();
         if (string.IsNullOrWhiteSpace(headerLine))
         {
@@ -483,10 +618,13 @@ public sealed class TokenUsageFileParser
             timestamp,
             tokens,
             (int)Math.Max(1, FindLongDeep(element, ["message_count", "messageCount", "messages", "turns"]) ?? 1),
-            FindStringDeep(element, ["agent", "agent_name", "agentName", "agent_nickname"]),
+            FindStringDeep(element, ["agent", "agent_name", "agentName", "agent_nickname", "agentId"]),
             existingCost,
             existingCost is null ? null : "source",
-            path);
+            path)
+        {
+            CacheWrite1h = Math.Max(0, FindLongDeep(usage, ["ephemeral_1h_input_tokens"]) ?? 0),
+        };
         return true;
     }
 
@@ -521,13 +659,16 @@ public sealed class TokenUsageFileParser
     {
         long input = FindLongDeep(usage, InputNames) ?? 0;
         long cacheRead = FindLongDeep(usage, CacheReadNames) ?? 0;
-        if (cacheRead > input && input > 0)
+
+        // Anthropic usage reports input_tokens excluding cache reads/writes; the other formats include them.
+        bool inputExcludesCache = FindLongDeep(usage, ["cache_read_input_tokens", "cache_creation_input_tokens"]) is not null;
+        if (!inputExcludesCache && cacheRead > input && input > 0)
         {
             cacheRead = input;
         }
 
         return new TokenBreakdown(
-            Math.Max(0, input - Math.Max(0, cacheRead)),
+            Math.Max(0, inputExcludesCache ? input : input - Math.Max(0, cacheRead)),
             Math.Max(0, FindLongDeep(usage, OutputNames) ?? 0),
             Math.Max(0, cacheRead),
             Math.Max(0, FindLongDeep(usage, CacheWriteNames) ?? 0),
@@ -901,7 +1042,7 @@ public sealed class TokenUsageFileParser
         return trimmed.StartsWith('{') || trimmed.StartsWith('[');
     }
 
-    private readonly record struct CodexTotals(long Input, long Output, long CacheRead, long Reasoning)
+    public readonly record struct CodexTotals(long Input, long Output, long CacheRead, long Reasoning)
     {
         public long Total => Input + Output + CacheRead + Reasoning;
 

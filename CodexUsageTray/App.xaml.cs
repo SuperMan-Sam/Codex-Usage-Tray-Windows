@@ -8,8 +8,10 @@ namespace CodexUsageTray;
 public partial class App : Application
 {
     private MainWindow? _window;
+    private TrayFlyoutWindow? _flyout;
     private TrayIconService? _trayIcon;
     private TaskbarWidgetService? _taskbarWidget;
+    private LiveSpeedService? _liveSpeed;
     private WidgetProviderRegistrationService? _widgetProviderRegistration;
 
     public App()
@@ -21,6 +23,7 @@ public partial class App : Application
     }
 
     public static new App Current => (App)Application.Current;
+    public Microsoft.UI.WindowId WindowId => _window?.AppWindow.Id ?? default;
 
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
@@ -40,17 +43,24 @@ public partial class App : Application
                 RefreshAsync,
                 OpenUsagePageAsync,
                 ShowSettingsAsync,
-                ExitApplication);
+                ExitApplication,
+                () => ToggleFlyout(null));
             _window.MainPage.AttachTrayIcon(_trayIcon);
             _taskbarWidget = new TaskbarWidgetService(
                 DispatcherQueue.GetForCurrentThread(),
+                _window.WindowHandle,
                 ShowWindow,
                 RefreshAsync,
                 OpenUsagePageAsync,
                 ShowSettingsAsync,
-                ExitApplication);
+                ExitApplication,
+                ToggleFlyout);
             _taskbarWidget.Update(_window.MainPage.ViewModel.Snapshot);
             _window.MainPage.SnapshotChanged += OnSnapshotChanged;
+            _window.MainPage.TokenSnapshotChanged += OnTokenSnapshotChanged;
+            _window.MainPage.ClaudeLimitsChanged += OnClaudeLimitsChanged;
+            _liveSpeed = new LiveSpeedService(DispatcherQueue.GetForCurrentThread());
+            _liveSpeed.SpeedChanged += OnSpeedChanged;
             UsageSnapshotCache.Save(_window.MainPage.ViewModel.Snapshot);
             CodexUsageWidgetProvider.UpdateAllFromSnapshot(_window.MainPage.ViewModel.Snapshot);
             _window.Activate();
@@ -64,7 +74,20 @@ public partial class App : Application
 
     private void ShowWindow()
     {
+        _flyout?.HideFlyout();
         _window?.ShowWindow();
+    }
+
+    /// <param name="anchorX">Screen x to centre the flyout on (the taskbar mod's element); null for the tray's corner.</param>
+    private void ToggleFlyout(int? anchorX)
+    {
+        if (_window is null)
+        {
+            return;
+        }
+
+        _flyout ??= new TrayFlyoutWindow(_window.MainPage, ShowWindow);
+        _flyout.Toggle(anchorX);
     }
 
     private Task RefreshAsync()
@@ -96,10 +119,22 @@ public partial class App : Application
     {
         _trayIcon?.Dispose();
         _trayIcon = null;
+        _liveSpeed?.Dispose();
+        _liveSpeed = null;
         _taskbarWidget?.Dispose();
         _taskbarWidget = null;
         _widgetProviderRegistration?.Dispose();
         _widgetProviderRegistration = null;
+        if (_window is not null)
+        {
+            _window.MainPage.SnapshotChanged -= OnSnapshotChanged;
+            _window.MainPage.TokenSnapshotChanged -= OnTokenSnapshotChanged;
+            _window.MainPage.ClaudeLimitsChanged -= OnClaudeLimitsChanged;
+        }
+
+        _flyout?.Close();
+        _flyout = null;
+
         _window?.MainPage.Shutdown();
         _window?.CloseForExit();
         Exit();
@@ -110,6 +145,21 @@ public partial class App : Application
         UsageSnapshotCache.Save(snapshot);
         _taskbarWidget?.Update(snapshot);
         CodexUsageWidgetProvider.UpdateAllFromSnapshot(snapshot);
+    }
+
+    private void OnClaudeLimitsChanged(object? sender, CodexUsageTray.Core.Services.ClaudeLimitsSnapshot? limits)
+    {
+        _taskbarWidget?.UpdateClaude(limits);
+    }
+
+    private void OnSpeedChanged(object? sender, IReadOnlyList<CodexUsageTray.Core.Services.LiveSpeed.LiveOutputSpeed> speeds)
+    {
+        _taskbarWidget?.UpdateSpeeds(speeds);
+    }
+
+    private void OnTokenSnapshotChanged(object? sender, CodexUsageTray.Core.Models.TokenUsageSnapshot snapshot)
+    {
+        _trayIcon?.Update(snapshot);
     }
 
     private static bool IsWidgetProviderLaunch()

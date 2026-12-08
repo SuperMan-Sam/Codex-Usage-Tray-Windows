@@ -23,6 +23,7 @@ internal static class TokenMeterSettingsService
         }
 
         CurrentRange = range;
+        if (range == TokenUsageRange.Custom) { return; }
         Save(new TokenMeterSettings { Range = range });
     }
 

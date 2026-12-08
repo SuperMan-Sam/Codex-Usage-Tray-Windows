@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace CodexUsageTray.Core.Services.TokenMeter;
 
-public sealed class TokenPricingService
+public sealed class TokenPricingService : IDisposable
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(1);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -50,10 +50,13 @@ public sealed class TokenPricingService
 
         try
         {
-            litellm ??= await FetchLiteLlmAsync(cancellationToken);
-            await SaveCacheAsync(cacheDirectory, LiteLlmCacheFileName, litellm, cancellationToken);
+            if (litellm is null)
+            {
+                litellm = await FetchLiteLlmAsync(cancellationToken);
+                await TrySaveCacheAsync(cacheDirectory, LiteLlmCacheFileName, litellm, cancellationToken);
+            }
         }
-        catch (Exception) when (litellm is null)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && IsPricingFailure(ex))
         {
             litellm = await TryLoadAnyCacheAsync<Dictionary<string, TokenModelPricing>>(cacheDirectory, LiteLlmCacheFileName, cancellationToken);
             usedStale = litellm is not null;
@@ -62,10 +65,13 @@ public sealed class TokenPricingService
 
         try
         {
-            openRouter ??= await FetchOpenRouterAsync(cancellationToken);
-            await SaveCacheAsync(cacheDirectory, OpenRouterCacheFileName, openRouter, cancellationToken);
+            if (openRouter is null)
+            {
+                openRouter = await FetchOpenRouterAsync(cancellationToken);
+                await TrySaveCacheAsync(cacheDirectory, OpenRouterCacheFileName, openRouter, cancellationToken);
+            }
         }
-        catch (Exception) when (openRouter is null)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && IsPricingFailure(ex))
         {
             openRouter = await TryLoadAnyCacheAsync<Dictionary<string, TokenModelPricing>>(cacheDirectory, OpenRouterCacheFileName, cancellationToken);
             usedStale = usedStale || openRouter is not null;
@@ -143,8 +149,8 @@ public sealed class TokenPricingService
             return default;
         }
 
-        DateTimeOffset timestamp = DateTimeOffset.FromUnixTimeSeconds(cached.Timestamp);
-        return DateTimeOffset.Now - timestamp <= CacheTtl ? cached.Data : default;
+        long now = DateTimeOffset.Now.ToUnixTimeSeconds();
+        return cached.Timestamp <= now && cached.Timestamp >= now - (long)CacheTtl.TotalSeconds ? cached.Data : default;
     }
 
     private static async Task<T?> TryLoadAnyCacheAsync<T>(string cacheDirectory, string fileName, CancellationToken cancellationToken)
@@ -172,7 +178,12 @@ public sealed class TokenPricingService
         }
     }
 
-    private static async Task SaveCacheAsync<T>(string cacheDirectory, string fileName, T data, CancellationToken cancellationToken)
+    private static bool IsPricingFailure(Exception ex)
+    {
+        return ex is HttpRequestException or IOException or UnauthorizedAccessException or JsonException or TaskCanceledException;
+    }
+
+    private static async Task TrySaveCacheAsync<T>(string cacheDirectory, string fileName, T data, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(cacheDirectory);
         string path = Path.Combine(cacheDirectory, fileName);
@@ -183,13 +194,31 @@ public sealed class TokenPricingService
             Data = data,
         };
 
-        await using (FileStream stream = File.Create(tempPath))
+        try
         {
-            await JsonSerializer.SerializeAsync(stream, cached, JsonOptions, cancellationToken);
-            await stream.FlushAsync(cancellationToken);
-        }
+            await using (FileStream stream = File.Create(tempPath))
+            {
+                await JsonSerializer.SerializeAsync(stream, cached, JsonOptions, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+            }
 
-        File.Move(tempPath, path, overwrite: true);
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not persist pricing cache: {0}", ex.GetType().Name);
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(tempPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Could not remove pricing temporary file: {0}", ex.GetType().Name);
+            }
+        }
     }
 
     private sealed class CachedPricingData<T>

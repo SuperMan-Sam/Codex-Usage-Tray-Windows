@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="FastTokens" xml:space="preserve"><value>Fast request tokens</value></data>
+  <data name="QuotaHistory" xml:space="preserve"><value>Weekly quota total · estimated</value></data>
+  <data name="History" xml:space="preserve"><value>Cycles</value></data>
+  <data name="Filter" xml:space="preserve"><value>Filter</value></data>
+  <data name="Export" xml:space="preserve"><value>Export CSV</value></data>
+  <data name="All" xml:space="preserve"><value>All</value></data>
+  <data name="Custom" xml:space="preserve"><value>Custom dates</value></data>
+  <data name="Apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="Clear" xml:space="preserve"><value>Clear</value></data>
+  <data name="From" xml:space="preserve"><value>From</value></data>
+  <data name="Through" xml:space="preserve"><value>Through</value></data>
+  <data name="Project" xml:space="preserve"><value>Project</value></data>
+  <data name="Model" xml:space="preserve"><value>Model</value></data>
+  <data name="Mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="fast" xml:space="preserve"><value>Fast</value></data>
+  <data name="standard" xml:space="preserve"><value>Standard</value></data>
+  <data name="unknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="InvalidDates" xml:space="preserve"><value>End date must be on or after start date</value></data>
+  <data name="Recent" xml:space="preserve"><value>Recent activity</value></data>
+  <data name="ResetsIn" xml:space="preserve"><value>Resets in {0}</value></data>
+  <data name="UpdatedAt" xml:space="preserve"><value>Updated {0:t}</value></data>
+  <data name="StaleAt" xml:space="preserve"><value>Stale · last update {0:t}</value></data>
+  <data name="UsageDiagnostics" xml:space="preserve"><value>Source: {0}
+Last success: {1:g}
+Status: {2}</value></data>
+  <data name="OfficialSource" xml:space="preserve"><value>Codex app-server</value></data>
+  <data name="WebSource" xml:space="preserve"><value>Usage webpage</value></data>
+  <data name="AccountTokens" xml:space="preserve"><value>Account lifetime tokens: {0}</value></data>
+  <data name="ScanPerformance" xml:space="preserve"><value>Scan {0:N0} ms · read {1:N2} MB · memory {2:N0} MB
+Cached {3:N0} · incremental {4:N0} · failed {5:N0}</value></data>
+  <data name="ModeCoverage" xml:space="preserve"><value>Mode identified {0:P1} · unknown {1:P1}</value></data>
+  <data name="RecentSummary" xml:space="preserve"><value>15 minutes: {0} · 1 hour: {1}</value></data>
+  <data name="NetworkError" xml:space="preserve"><value>Connection failed</value></data>
+  <data name="ParseError" xml:space="preserve"><value>Unrecognized quota data</value></data>
+  <data name="CliUnavailable" xml:space="preserve"><value>Codex CLI unavailable</value></data>
+  <data name="LoginRequired" xml:space="preserve"><value>Sign in to Codex</value></data>
+  <data name="Unsupported" xml:space="preserve"><value>Web login unavailable</value></data>
+  <data name="RefreshFailed" xml:space="preserve"><value>Refresh failed</value></data>
+  <data name="Ready" xml:space="preserve"><value>Ready</value></data>
+  <data name="Waiting" xml:space="preserve"><value>Waiting for quota</value></data>
+  <data name="BucketLine" xml:space="preserve"><value>{0} · {1} min · {2}% left · resets {3}</value></data>
+  <data name="CycleReset" xml:space="preserve"><value>Reset {0:g}</value></data>
+  <data name="CycleObserved" xml:space="preserve"><value>Observed {0:g} — {1:g}</value></data>
+  <data name="ExportFailed" xml:space="preserve"><value>Export failed; check the destination</value></data>
+  <data name="Notifications" xml:space="preserve"><value>Quota alerts</value></data>
+  <data name="NotificationsDetail" xml:space="preserve"><value>Notify at 20% / 10% remaining and on recovery</value></data>
+  <data name="AlertLow" xml:space="preserve"><value>{0}: {1}% remaining</value></data>
+  <data name="AlertRecovered" xml:space="preserve"><value>{0}: quota recovered</value></data>
+  <data name="Version" xml:space="preserve"><value>Version {0}</value></data>
+  <data name="MainTitle" xml:space="preserve"><value>Codex Tray</value></data>
+  <data name="Dashboard" xml:space="preserve"><value>Usage</value></data>
+  <data name="OfficialPage" xml:space="preserve"><value>Official page</value></data>
+  <data name="CostNote" xml:space="preserve"><value>Estimated from public model prices; not a subscription bill.</value></data>
+  <data name="DataSourcesNote" xml:space="preserve"><value>Quotas use the local Codex CLI, with webpage fallback. Log statistics stay on this PC.</value></data>
+  <data name="ScanFolders" xml:space="preserve"><value>Log folders</value></data>
+</root>
+

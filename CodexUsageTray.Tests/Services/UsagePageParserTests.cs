@@ -9,6 +9,57 @@ public sealed class UsagePageParserTests
     private readonly UsagePageParser _parser = new();
 
     [TestMethod]
+    public void Parse_WhenSparkIsExhausted_UsesSharedQuotaForOverallState()
+    {
+        string text = "5 小时使用限额 82% 剩余 重置时间： 12:39 每周使用限额 96% 剩余 GPT-5.3-Codex-Spark 5 小时使用限额 0% 剩余";
+
+        UsageSnapshot snapshot = _parser.Parse(text, DateTimeOffset.Now);
+
+        Assert.AreEqual(82, snapshot.PercentRemaining);
+        Assert.AreEqual(UsageStatus.Available, snapshot.Status);
+        Assert.AreEqual(96, snapshot.WeeklyLimit?.PercentRemaining);
+    }
+
+    [TestMethod]
+    public void Parse_WhenModelCardPrecedesSharedCards_DoesNotDiscardSharedCards()
+    {
+        UsageSnapshot snapshot = _parser.Parse("GPT-5.3-Codex-Spark 5 hour limit 0% remaining 5 hour limit 82% remaining Weekly limit 96% remaining", DateTimeOffset.Now);
+
+        Assert.AreEqual(82, snapshot.FiveHourLimit?.PercentRemaining);
+        Assert.AreEqual(96, snapshot.WeeklyLimit?.PercentRemaining);
+        Assert.AreEqual(82, snapshot.PercentRemaining);
+    }
+
+    [TestMethod]
+    public void Parse_WhenOnlyModelCardsExist_DoesNotReportSharedQuota()
+    {
+        UsageSnapshot snapshot = _parser.Parse("GPT-5.3-Codex-Spark 5 hour limit 0% remaining", DateTimeOffset.Now);
+
+        Assert.AreEqual(UsageStatus.Unknown, snapshot.Status);
+        Assert.IsNull(snapshot.PercentRemaining);
+    }
+
+    [TestMethod]
+    public void Parse_WithEnglishCards_CapturesSeparateResetTimes()
+    {
+        UsageSnapshot snapshot = _parser.Parse("5-hour limit 82% remaining Resets at 9:00 PM Weekly limit 96% remaining Resets September 12, 2026 at 7:39 AM", DateTimeOffset.Now);
+
+        Assert.AreEqual("Resets at 9:00 PM", snapshot.FiveHourLimit?.ResetText);
+        Assert.AreEqual("Resets September 12, 2026 at 7:39 AM", snapshot.WeeklyLimit?.ResetText);
+        Assert.IsTrue(UsageResetTimeFormatter.TryGetFiveHourWindow(snapshot, out _));
+        Assert.IsTrue(UsageResetTimeFormatter.TryGetWeeklyWindow(snapshot, out _));
+    }
+
+    [TestMethod]
+    public void Parse_WhenFirstCardHasNoReset_DoesNotUseNextCardsReset()
+    {
+        UsageSnapshot snapshot = _parser.Parse("5 hour limit 82% remaining Weekly limit 96% remaining Resets in 2 days", DateTimeOffset.Now);
+
+        Assert.AreEqual(string.Empty, snapshot.FiveHourLimit?.ResetText);
+        Assert.AreEqual("Resets in 2 days", snapshot.WeeklyLimit?.ResetText);
+    }
+
+    [TestMethod]
     public void Parse_WithRemainingPercent_ReturnsAvailableSnapshot()
     {
         string pageText = """

@@ -6,4 +6,5 @@ public enum TokenUsageRange
     Last7Days,
     CurrentMonth,
     AllHistory,
+    Custom = 100,
 }

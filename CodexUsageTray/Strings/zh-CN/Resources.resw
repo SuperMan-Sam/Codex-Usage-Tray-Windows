@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="FastTokens" xml:space="preserve"><value>Fast 请求 Token</value></data>
+  <data name="QuotaHistory" xml:space="preserve"><value>累计周额度 · 估算</value></data>
+  <data name="History" xml:space="preserve"><value>周期</value></data>
+  <data name="Filter" xml:space="preserve"><value>筛选</value></data>
+  <data name="Export" xml:space="preserve"><value>导出 CSV</value></data>
+  <data name="All" xml:space="preserve"><value>全部</value></data>
+  <data name="Custom" xml:space="preserve"><value>自定义日期</value></data>
+  <data name="Apply" xml:space="preserve"><value>应用</value></data>
+  <data name="Clear" xml:space="preserve"><value>清除</value></data>
+  <data name="From" xml:space="preserve"><value>开始日期</value></data>
+  <data name="Through" xml:space="preserve"><value>结束日期</value></data>
+  <data name="Project" xml:space="preserve"><value>项目</value></data>
+  <data name="Model" xml:space="preserve"><value>模型</value></data>
+  <data name="Mode" xml:space="preserve"><value>模式</value></data>
+  <data name="fast" xml:space="preserve"><value>Fast</value></data>
+  <data name="standard" xml:space="preserve"><value>普通</value></data>
+  <data name="unknown" xml:space="preserve"><value>未知</value></data>
+  <data name="InvalidDates" xml:space="preserve"><value>结束日期不能早于开始日期</value></data>
+  <data name="Recent" xml:space="preserve"><value>近期用量</value></data>
+  <data name="ResetsIn" xml:space="preserve"><value>{0} 后重置</value></data>
+  <data name="UpdatedAt" xml:space="preserve"><value>更新于 {0:t}</value></data>
+  <data name="StaleAt" xml:space="preserve"><value>数据已过期 · 上次更新 {0:t}</value></data>
+  <data name="UsageDiagnostics" xml:space="preserve"><value>来源：{0}
+成功更新：{1:g}
+状态：{2}</value></data>
+  <data name="OfficialSource" xml:space="preserve"><value>Codex 官方接口</value></data>
+  <data name="WebSource" xml:space="preserve"><value>用量网页</value></data>
+  <data name="AccountTokens" xml:space="preserve"><value>账户累计 Token：{0}</value></data>
+  <data name="ScanPerformance" xml:space="preserve"><value>扫描 {0:N0} ms · 读取 {1:N2} MB · 内存 {2:N0} MB
+缓存 {3:N0} · 增量 {4:N0} · 失败 {5:N0}</value></data>
+  <data name="ModeCoverage" xml:space="preserve"><value>模式已识别 {0:P1} · 未知 {1:P1}</value></data>
+  <data name="RecentSummary" xml:space="preserve"><value>15 分钟：{0} · 1 小时：{1}</value></data>
+  <data name="NetworkError" xml:space="preserve"><value>连接失败</value></data>
+  <data name="ParseError" xml:space="preserve"><value>额度数据格式已变化</value></data>
+  <data name="CliUnavailable" xml:space="preserve"><value>Codex CLI 不可用</value></data>
+  <data name="LoginRequired" xml:space="preserve"><value>需要登录 Codex</value></data>
+  <data name="Unsupported" xml:space="preserve"><value>网页登录不可用</value></data>
+  <data name="RefreshFailed" xml:space="preserve"><value>刷新失败</value></data>
+  <data name="Ready" xml:space="preserve"><value>正常</value></data>
+  <data name="Waiting" xml:space="preserve"><value>等待额度</value></data>
+  <data name="BucketLine" xml:space="preserve"><value>{0} · {1} 分钟 · 剩余 {2}% · 重置 {3}</value></data>
+  <data name="CycleReset" xml:space="preserve"><value>重置 {0:g}</value></data>
+  <data name="CycleObserved" xml:space="preserve"><value>采样 {0:g} — {1:g}</value></data>
+  <data name="ExportFailed" xml:space="preserve"><value>导出失败，请检查保存位置</value></data>
+  <data name="Notifications" xml:space="preserve"><value>额度提醒</value></data>
+  <data name="NotificationsDetail" xml:space="preserve"><value>低于 20% / 10% 及额度恢复时提醒</value></data>
+  <data name="AlertLow" xml:space="preserve"><value>{0}：剩余 {1}%</value></data>
+  <data name="AlertRecovered" xml:space="preserve"><value>{0}：额度已恢复</value></data>
+  <data name="Version" xml:space="preserve"><value>版本 {0}</value></data>
+  <data name="MainTitle" xml:space="preserve"><value>Codex Tray</value></data>
+  <data name="Dashboard" xml:space="preserve"><value>用量</value></data>
+  <data name="OfficialPage" xml:space="preserve"><value>官方页面</value></data>
+  <data name="CostNote" xml:space="preserve"><value>按公开模型价格估算；并非订阅账单。</value></data>
+  <data name="DataSourcesNote" xml:space="preserve"><value>额度由本机 Codex CLI 获取，失败时可切换网页。日志统计仅保存在本机。</value></data>
+  <data name="ScanFolders" xml:space="preserve"><value>日志来源</value></data>
+</root>
+

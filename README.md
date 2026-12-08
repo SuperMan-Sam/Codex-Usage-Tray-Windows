@@ -1,25 +1,27 @@
 # Codex Usage Tray for Windows
 
-Codex Usage Tray is a compact Windows utility that shows ChatGPT Codex usage in a small taskbar display, tray app, and official Windows 11 Widget. It reads the official Codex usage page in an embedded WebView2 session, caches the latest safe snapshot locally, renders the 5-hour and weekly remaining limits, and includes a main-window token meter for local AI coding assistant logs.
+Codex Usage Tray is a compact Windows utility for Codex quota and local token usage. It reads the installed Codex app-server's structured account limits, falls back to the official usage page, and shares its latest successful snapshot with the taskbar, tray icon, and Windows 11 Widget.
 
 ## 中文快速开始
 0.如果你有codex就不用看下面的步骤了，直接告诉他“帮我部署https://github.com/SuperMan-Sam/Codex-Usage-Tray-Windows即可”
 1. 运行 `.\RegisterCodexUsageWidget.ps1` 注册 Windows 11 Widget。
 2. 运行 `.\StartCodexUsageTray.cmd` 打开主程序。
-3. 在主程序的 WebView2 页面登录 ChatGPT，然后点击 Refresh 获取用量。
+3. 已登录 Codex CLI 时会自动读取额度；否则打开「官方页面」登录，再点击刷新。
 4. 按 `Win+W` 打开 Windows Widgets，点击添加小组件，选择 `Codex Usage`。
 
 Widget 会显示最近一次缓存的 Codex `5h limit` 和 `Weekly limit`。如果 Widget 显示未知状态，先回到主程序刷新一次。
 可以在 Settings 中把语言设置为跟随系统语言、简体中文或英文。
 可以在 Settings 中调整任务栏字体大小，范围为 7 到 28，改动会立即应用到任务栏小显示块。
 任务栏内的小显示块只显示百分数，上方是 `5h84%`，下方是 `周97%`；它会自动放在任务栏按钮区域和系统托盘之间，如果空间不足会自动隐藏，避免遮挡其他程序块。
-主窗口默认显示官方 Codex 用量页；`Token Meter` 页会扫描本机支持的 AI 编程助手会话日志，显示总 tokens、估算成本、客户端汇总和模型明细。Token 数量会使用 `万`、`亿` 等中文单位缩短显示。成本使用公开 LiteLLM/OpenRouter 价格数据估算，未知模型不会按 0 计算。
+主窗口默认显示精简用量概览。可按日期、项目、模型和模式筛选，导出当前统计对应的 CSV；项目、模型、周期历史和诊断信息放在独立页签。Token 使用 `万`、`亿` 等单位。未返回的额度显示「—」，刷新失败保留上次成功数据并标记过期。
 
 ## Release 安装
 
 从 GitHub Releases 下载 `CodexUsageTray-*-win-x64.zip`，解压后运行 `Install-CodexUsageTray.cmd`。安装脚本会注册随包附带的 packaged app 布局并启动程序，不需要本机安装 .NET SDK 或导入私有凭据。
 
-发布包只包含应用、安装脚本、许可证和第三方说明；不会包含本机 WebView2 登录缓存、价格缓存、截图、tokens 日志或任何 `%LOCALAPPDATA%\CodexUsageTray` 运行时数据。
+发布包只包含应用、安装脚本、文档和校验清单；不会包含本机登录缓存、价格缓存、截图或 tokens 日志。请保留解压目录，注册后的应用从此目录运行。
+
+`Install-CodexUsageTray.ps1 -ValidateOnly` 只校验文件；安装前自动保存旧版布局，升级失败时恢复。需要手动回退时运行 `Install-CodexUsageTray.ps1 -Rollback`。用户设置与日志保留不变。自行构建发布包运行 `Build-CodexUsageTrayRelease.ps1`，输出在 `BundleArtifacts`。
 
 ## Images
 <img width="247" height="81" alt="image" src="https://github.com/user-attachments/assets/a75717a4-5db3-4271-bac8-21feb3ad2fde" />
@@ -38,20 +40,26 @@ Windows Widget
 - Places the taskbar widget between the running-app button area and the notification area, and hides it if there is not enough free space.
 - Shows Codex 5-hour and weekly remaining usage in an official Windows 11 Widget.
 - Displays reset time as remaining hours, for example `2h` or `165h`.
-- Updates usage every minute.
+- Updates structured account limits every five minutes and local token logs every minute; uses the official page if the structured read fails.
+- Shows independent model limit buckets and an optional account token total in diagnostics.
+- Supports optional 20%/10% low-quota and recovery notifications, disabled by default. Stale data cannot trigger alerts.
+- Follows the main window's monitor and taskbar DPI, and refreshes quotas after system resume.
 - Uses a tray icon as a fallback status indicator:
   - green: normal
   - yellow: 20% or less remaining
   - red: 10% or less remaining
-  - gray: unknown, login required, or unsupported
+  - gray: unknown, stale, login required, or unsupported
 - Provides a WebView2 login/session window for the official usage page.
+- Keeps shared usage status independent of model-specific limits such as Codex Spark.
+- Parses Chinese and English reset times, including AM/PM and relative durations.
+- Restores the tray icon after Explorer restarts and supports its standard hover tooltip.
 - Includes context menus for refresh, opening the usage page, settings, and exit.
 - Supports optional start-with-Windows registration from the settings dialog.
 - Supports language selection in Settings: follow system language, Simplified Chinese, or English.
 - Supports taskbar font size adjustment from Settings, with a 7 to 28 range.
 - Includes a Token Meter tab in the main window:
   - scans supported local AI coding assistant logs every minute
-  - supports Today, 7 days, current month, and all history ranges
+  - supports Today, 7 days, current month, all history, and custom local date ranges, with project/model/mode filters and CSV export
   - shows total tokens, input/output/cache/reasoning breakdown, estimated USD cost, client summaries, and model details
   - shows tokens with compact units such as `万` and `亿` in Chinese mode
   - tracks Codex tokens used inside the current 5-hour usage window when the official reset time is available
@@ -73,17 +81,23 @@ You can change the language in Settings. The embedded ChatGPT/Codex usage page i
 
 ## Privacy and Data Source
 
-The source of truth is the official Codex usage page:
+The primary quota source is the installed Codex CLI's `account/rateLimits/read` app-server method. `account/usage/read` supplies the optional account token total. The CLI uses its existing login; the tray app does not extract credential files. A short-lived read-only app-server process is closed after each refresh. The fallback is the official usage page:
 
 ```text
 https://chatgpt.com/codex/settings/usage
 ```
 
-The app does not read local Codex credential files, does not read `auth.json`, and does not call private ChatGPT network APIs. WebView2 cookies and session data are stored under the current user's local app data folder so you can sign in through the app window.
+The tray app does not read `auth.json` or call private ChatGPT network APIs. The Codex CLI manages its own authentication. An account hash is retained locally to prevent stale values carrying across a detected account switch. WebView2 cookies and session data stay under the current user's local app data folder.
 
 If ChatGPT blocks WebView2 login or changes the usage page structure, the app reports an unknown or unsupported state instead of extracting local auth tokens.
 
 The Token Meter scans local session logs for supported coding assistants. It reads usage metadata such as model name, timestamp, and token counts. It does not upload these logs. Cost estimation fetches public model pricing from LiteLLM and OpenRouter, then caches pricing under `%LOCALAPPDATA%\CodexUsageTray\Pricing`.
+
+The overview shows Codex Fast-mode tokens and their share of all Codex tokens in the selected range, including unknown-mode tokens in the denominator. It associates `turn_context` / `task_started` turn IDs with the requested service tier in local `logs_2.sqlite` submission metadata. `priority` and `fast` count as Fast, explicit `default` as Standard, and missing, unspecified or unrecognized tiers as Unknown. This reports the requested mode, not the server's actual billed tier, and does not change cost estimates. Only logs still available locally can backfill historical mode information. Mode lookups refresh even when token files are cached; after the first read, only new debug-log rows are read.
+
+Settings content scrolls within the available window height, wraps long paths, and keeps the Close button outside the scrolling area.
+
+The overview also shows **Historical weekly quota used (recorded)**, independent of the token range selector. It reads shared Codex `rate_limits` windows with `window_minutes = 10080` from both active and archived session logs, including quota-only events. Repeated observations across tasks are deduplicated by cycle: the highest recorded used percentage is counted once per reset time (with a 1-minute tolerance for historical timestamp drift), then summed across cycles. Clusters are anchored to their first reset timestamp, rather than merging a chain of nearby times. For example, 75% + 80% + 100% = 255%, equivalent to 2.55 full weekly allowances. Missing history is not reconstructed; model-specific limits and 5-hour windows are excluded. This estimates the total of observed cycle peaks, not an account billing total or a count of calendar weeks. Historical gaps, usage after the final observation in a cycle, or resets absent from the logs can leave it incomplete; genuinely distinct resets within one minute cannot be distinguished by this estimate.
 
 Supported local token sources currently match the tokscale client set: OpenCode, Claude Code, Codex, Cursor, Gemini, Amp, Codebuff, Droid, OpenClaw, Pi, Kimi, Qwen, RooCode, KiloCode, Mux, Kilo, Crush, Hermes, Copilot, Goose, and Antigravity.
 
@@ -147,9 +161,9 @@ $platform = if ($env:PROCESSOR_ARCHITECTURE -eq "AMD64") { "x64" } else { $env:P
 dotnet run --no-build -c Debug "-p:Platform=$platform" --project .\CodexUsageTray\CodexUsageTray.csproj
 ```
 
-On first run, sign in through the app window if needed, then use Refresh to capture usage.
+On first run, existing Codex CLI authentication is used automatically. Sign in through the official page if a fallback is needed.
 
-The app window opens on the official usage page by default. Use the `Token Meter` tab for local token analytics, then switch back to `Open usage page` to inspect the embedded ChatGPT Codex usage page.
+The app opens on the compact overview. Choose `Open usage page` only when you need to inspect or sign in to the embedded official page.
 
 ## Register the Windows 11 Widget
 
@@ -170,7 +184,7 @@ $platform = if ($env:PROCESSOR_ARCHITECTURE -eq "AMD64") { "x64" } else { $env:P
 dotnet test .\CodexUsageTray.Tests\CodexUsageTray.Tests.csproj -c Debug "-p:Platform=$platform"
 ```
 
-The test suite covers parser behavior, reset-hour formatting, tray icon state thresholds, token scanner fixtures for every supported client, token aggregation, pricing cache fallback, unknown-price handling, and corrupt-file resilience.
+The test suite covers parser behavior, shared/model-specific quota separation, Chinese/English reset-hour formatting, tray icon state thresholds, token scanner fixtures for every supported client, token aggregation, pricing cache freshness and fallback, unknown-price handling, directory access failures, temporary file locks, and the loaded native SQLite version.
 
 ## Troubleshooting
 
@@ -206,6 +220,8 @@ RegisterCodexUsageWidget.ps1
 
 ## Notes
 
+- Historical token records use `Pricing/token-scan-v4.json.gz`. Unchanged files survive restarts without reparsing. Appended Codex JSONL files resume with their model, turn, mode and cumulative-token state; truncated or changed boundary fingerprints cause a rebuild. A partially written tail is retried from a full parse on the next change. The cache contains usage metadata, not conversation text. Diagnostics report log bytes read (excluding cache/database reads), elapsed scan time, cache hits, and process working set.
+- Token scanning, pricing, and aggregation run off the UI thread. Model price matches are reused within each pricing dataset; token costs are still calculated per record.
 - The taskbar display uses a small native no-activate tool window positioned over free taskbar space. It does not register as a normal taskbar button and does not reserve or resize the taskbar's running-app button area.
 - The Windows 11 Widget appears in the Widgets board.
 - The tray icon uses native `Shell_NotifyIconW` interop.

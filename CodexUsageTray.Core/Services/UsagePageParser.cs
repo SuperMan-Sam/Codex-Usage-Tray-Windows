@@ -29,7 +29,13 @@ public sealed partial class UsagePageParser
 
         UsageLimitSnapshot? fiveHourLimit = TryFindFiveHourLimit(normalizedText);
         UsageLimitSnapshot? weeklyLimit = TryFindWeeklyLimit(normalizedText);
-        int? percentRemaining = TryFindPercentRemaining(normalizedText);
+        bool hasLimitCards = FiveHourLimitRegex().IsMatch(normalizedText) || WeeklyLimitRegex().IsMatch(normalizedText);
+        if (hasLimitCards && fiveHourLimit is null && weeklyLimit is null)
+        {
+            return UsageSnapshot.Unknown(capturedAt);
+        }
+
+        int? percentRemaining = hasLimitCards ? null : TryFindPercentRemaining(normalizedText);
         percentRemaining = ApplyLimitPercent(percentRemaining, fiveHourLimit);
         percentRemaining = ApplyLimitPercent(percentRemaining, weeklyLimit);
         string remainingText = FormatRemaining(percentRemaining);
@@ -145,7 +151,7 @@ public sealed partial class UsagePageParser
     {
         foreach (Match match in regex.Matches(text))
         {
-            if (IsModelSpecificLimit(text, match.Index))
+            if (match.Groups["model"].Success)
             {
                 continue;
             }
@@ -156,19 +162,13 @@ public sealed partial class UsagePageParser
                 continue;
             }
 
-            string resetText = match.Groups["reset"].Success ? match.Groups["reset"].Value.Trim() : string.Empty;
+            string tail = text[(match.Index + match.Length)..];
+            Match resetMatch = CardResetRegex().Match(tail);
+            string resetText = resetMatch.Success ? resetMatch.Value.Trim() : string.Empty;
             return new UsageLimitSnapshot(name, percent.Value, resetText);
         }
 
         return null;
-    }
-
-    private static bool IsModelSpecificLimit(string text, int matchIndex)
-    {
-        int start = Math.Max(0, matchIndex - 64);
-        string prefix = text[start..matchIndex].ToLowerInvariant();
-        return prefix.Contains("gpt-", StringComparison.Ordinal)
-            || prefix.Contains("codex-spark", StringComparison.Ordinal);
     }
 
     private static int? FindLowestPercent(params MatchCollection[] matchCollections)
@@ -290,11 +290,14 @@ public sealed partial class UsagePageParser
     [GeneratedRegex(@"(?<used>\d+(?:\.\d+)?)\s*/\s*(?<total>\d+(?:\.\d+)?)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FractionRegex();
 
-    [GeneratedRegex(@"(?<name>(?:5\s*小时使用限额|5\s*(?:hour|hr|h)\s*(?:usage\s*)?limit))\s*(?<value>\d{1,3})\s*%\s*(?:剩余|remaining|left)(?:\s*(?<reset>重置时间\s*[:：]\s*(?:\d{4}年\d{1,2}月\d{1,2}日\s*)?\d{1,2}:\d{2}))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:(?<model>(?:gpt-|codex-spark)[\w.-]*)\s+)?(?<name>(?:5\s*小时使用限额|5[\s-]*(?:hour|hr|h)\s*(?:usage\s*)?limit))\s*(?<value>\d{1,3})\s*%\s*(?:剩余|remaining|left)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FiveHourLimitRegex();
 
-    [GeneratedRegex(@"(?<name>(?:每周使用限额|weekly\s*(?:usage\s*)?limit))\s*(?<value>\d{1,3})\s*%\s*(?:剩余|remaining|left)(?:\s*(?<reset>重置时间\s*[:：]\s*(?:\d{4}年\d{1,2}月\d{1,2}日\s*)?\d{1,2}:\d{2}))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:(?<model>(?:gpt-|codex-spark)[\w.-]*)\s+)?(?<name>(?:每周使用限额|weekly\s*(?:usage\s*)?limit))\s*(?<value>\d{1,3})\s*%\s*(?:剩余|remaining|left)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WeeklyLimitRegex();
+
+    [GeneratedRegex(@"^\s*(?:重置时间\s*[:：]\s*(?:\d{4}年\d{1,2}月\d{1,2}日\s*)?\d{1,2}:\d{2}|resets?\s*:?\s*(?:in\s+\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|h|minutes?|mins?|m)(?:\s+\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m))*|(?:(?:(?:today|tomorrow)|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:,?\s+\d{4})?)\s*,?\s*)?(?:at\s+)?\d{1,2}:\d{2}(?:\s*[AP]M)?))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CardResetRegex();
 
     [GeneratedRegex(@"(remaining|left|available|credit|剩余|剩余额度|可用额度)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RemainingLineRegex();

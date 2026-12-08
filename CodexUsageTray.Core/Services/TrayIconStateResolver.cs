@@ -4,9 +4,10 @@ namespace CodexUsageTray.Core.Services;
 
 public static class TrayIconStateResolver
 {
-    public static TrayIconState Resolve(UsageSnapshot snapshot)
+    public static TrayIconState Resolve(UsageSnapshot snapshot, DateTimeOffset? now = null)
     {
-        if (snapshot.Status is UsageStatus.Unknown or UsageStatus.LoginRequired or UsageStatus.Unsupported)
+        if (snapshot.RefreshError is not null || (now.HasValue && snapshot.IsStale(now.Value))
+            || snapshot.Status is UsageStatus.Unknown or UsageStatus.LoginRequired or UsageStatus.Unsupported)
         {
             return TrayIconState.Unknown;
         }

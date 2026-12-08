@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using CodexUsageTray.Core.Models;
 using CodexUsageTray.Core.Services.TokenMeter;
 
@@ -8,6 +9,84 @@ namespace CodexUsageTray.Tests.Services;
 [TestClass]
 public sealed class TokenPricingServiceTests
 {
+    [TestMethod]
+    public void PricingDataset_RepeatedModelLookup_RecalculatesCostForEachTokenCount()
+    {
+        TokenPricingDataset dataset = new(new Dictionary<string, TokenModelPricing>
+        {
+            ["gpt-test"] = new() { InputCostPerToken = 0.000001m },
+        }, null, DateTimeOffset.Now, false, "test");
+
+        Assert.AreEqual(0.000010m, dataset.Calculate("gpt-test", "openai", new TokenBreakdown(10, 0, 0, 0, 0))?.Cost);
+        Assert.AreEqual(0.000020m, dataset.Calculate("gpt-test", "openai", new TokenBreakdown(20, 0, 0, 0, 0))?.Cost);
+        Assert.IsNull(dataset.Calculate("unlisted-model", "openai", new TokenBreakdown(10, 0, 0, 0, 0)));
+        Assert.IsNull(dataset.Calculate("unlisted-model", "openai", new TokenBreakdown(20, 0, 0, 0, 0)));
+    }
+
+    [TestMethod]
+    public void PricingDataset_OneHourCacheWrites_UseTwiceTheInputRateUnlessListed()
+    {
+        TokenPricingDataset dataset = new(new Dictionary<string, TokenModelPricing>
+        {
+            ["claude-test"] = new() { InputCostPerToken = 0.000005m, CacheCreationInputTokenCost = 0.00000625m },
+            ["claude-listed"] = new() { InputCostPerToken = 0.000005m, CacheCreationInputTokenCost = 0.00000625m, CacheCreationInputTokenCostAbove1Hr = 0.000009m },
+        }, null, DateTimeOffset.Now, false, "test");
+        TokenBreakdown tokens = new(0, 0, 0, 1000, 0);
+
+        Assert.AreEqual(0.00625m, dataset.Calculate("claude-test", "anthropic", tokens)?.Cost, "5-minute writes");
+        Assert.AreEqual(0.01m, dataset.Calculate("claude-test", "anthropic", tokens, cacheWrite1h: 1000)?.Cost, "1-hour writes at 2x input");
+        Assert.AreEqual(0.003125m + 0.005m, dataset.Calculate("claude-test", "anthropic", tokens, cacheWrite1h: 500)?.Cost, "mixed");
+        Assert.AreEqual(0.009m, dataset.Calculate("claude-listed", "anthropic", tokens, cacheWrite1h: 1000)?.Cost, "listed 1-hour rate wins");
+    }
+
+    [TestMethod]
+    public async Task GetPricingAsync_WhenCacheIsFresh_DoesNotRenewItsTimestamp()
+    {
+        using TempCache cache = new();
+        long timestamp = DateTimeOffset.Now.AddMinutes(-30).ToUnixTimeSeconds();
+        string json = JsonSerializer.Serialize(new { timestamp, data = new Dictionary<string, TokenModelPricing>() });
+        foreach (string file in new[] { "pricing-litellm.json", "pricing-openrouter.json" })
+        {
+            File.WriteAllText(Path.Combine(cache.Path, file), json);
+        }
+
+        using HttpClient client = new(new StaticPricingHandler(true));
+        using TokenPricingService service = new(client);
+        TokenPricingDataset result = await service.GetPricingAsync(cache.Path);
+
+        Assert.IsFalse(result.Snapshot.UsedStaleCache);
+        Assert.AreEqual(json, File.ReadAllText(Path.Combine(cache.Path, "pricing-litellm.json")));
+        Assert.AreEqual(json, File.ReadAllText(Path.Combine(cache.Path, "pricing-openrouter.json")));
+    }
+
+    [TestMethod]
+    public async Task GetPricingAsync_WhenCacheTimestampIsInvalid_RefreshesOnline()
+    {
+        using TempCache cache = new();
+        File.WriteAllText(Path.Combine(cache.Path, "pricing-litellm.json"), "{\"timestamp\":9223372036854775807,\"data\":{}}");
+        using HttpClient client = new(new StaticPricingHandler(false));
+        using TokenPricingService service = new(client);
+
+        TokenPricingDataset result = await service.GetPricingAsync(cache.Path);
+
+        Assert.AreEqual(1, result.Snapshot.LiteLlmModelCount);
+    }
+
+    [TestMethod]
+    public async Task GetPricingAsync_WhenCacheWriteFails_KeepsOnlinePricing()
+    {
+        using TempCache cache = new();
+        Directory.CreateDirectory(Path.Combine(cache.Path, "pricing-litellm.json"));
+        using HttpClient client = new(new StaticPricingHandler(false));
+        using TokenPricingService service = new(client);
+
+        TokenPricingDataset result = await service.GetPricingAsync(cache.Path);
+
+        Assert.AreEqual(1, result.Snapshot.LiteLlmModelCount);
+        Assert.IsFalse(result.Snapshot.UsedStaleCache);
+        Assert.IsEmpty(Directory.GetFiles(cache.Path, "*.tmp"));
+    }
+
     [TestMethod]
     public void PricingDataset_CalculatesTieredCost()
     {

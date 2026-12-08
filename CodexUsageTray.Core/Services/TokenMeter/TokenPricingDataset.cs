@@ -7,6 +7,7 @@ public sealed class TokenPricingDataset
     private readonly Dictionary<string, TokenModelPricing> _litellm;
     private readonly Dictionary<string, TokenModelPricing> _openRouter;
     private readonly Dictionary<string, TokenModelPricing> _cursorOverrides;
+    private readonly Dictionary<(string Model, string Provider), ResolvedPricing?> _resolvedModels = [];
 
     public TokenPricingDataset(
         Dictionary<string, TokenModelPricing>? litellm,
@@ -23,7 +24,8 @@ public sealed class TokenPricingDataset
 
     public PricingSnapshot Snapshot { get; }
 
-    public TokenCostEstimate? Calculate(string model, string provider, TokenBreakdown tokens)
+    /// <param name="cacheWrite1h">Part of the cache writes that went to Anthropic's 1-hour cache.</param>
+    public TokenCostEstimate? Calculate(string model, string provider, TokenBreakdown tokens, long cacheWrite1h = 0)
     {
         if (!tokens.HasAnyTokens || string.IsNullOrWhiteSpace(model) || string.Equals(model, "unknown", StringComparison.OrdinalIgnoreCase))
         {
@@ -36,11 +38,26 @@ public sealed class TokenPricingDataset
             return null;
         }
 
-        decimal cost = CalculateCost(tokens, resolved.Pricing);
+        decimal cost = CalculateCost(tokens, resolved.Pricing, cacheWrite1h);
         return new TokenCostEstimate(cost, resolved.Source, resolved.MatchedKey);
     }
 
     private ResolvedPricing? Resolve(string model, string provider)
+    {
+        lock (_resolvedModels)
+        {
+            var key = (model, provider);
+            if (!_resolvedModels.TryGetValue(key, out ResolvedPricing? resolved))
+            {
+                resolved = ResolveUncached(model, provider);
+                _resolvedModels[key] = resolved;
+            }
+
+            return resolved;
+        }
+    }
+
+    private ResolvedPricing? ResolveUncached(string model, string provider)
     {
         List<string> candidates = BuildLookupCandidates(model, provider);
         foreach (string candidate in candidates)
@@ -160,8 +177,11 @@ public sealed class TokenPricingDataset
         return trimmed;
     }
 
-    private static decimal CalculateCost(TokenBreakdown tokens, TokenModelPricing pricing)
+    private static decimal CalculateCost(TokenBreakdown tokens, TokenModelPricing pricing, long cacheWrite1h = 0)
     {
+        // Anthropic bills 1-hour cache writes at 2x the base input rate (5-minute writes: 1.25x).
+        long oneHour = Math.Clamp(cacheWrite1h, 0, tokens.CacheWrite);
+        decimal? oneHourRate = pricing.CacheCreationInputTokenCostAbove1Hr ?? pricing.InputCostPerToken * 2;
         return CostWithTiers(tokens.Input, pricing.InputCostPerToken, [
                 new(128_000, pricing.InputCostPerTokenAbove128KTokens),
                 new(200_000, pricing.InputCostPerTokenAbove200KTokens),
@@ -178,9 +198,10 @@ public sealed class TokenPricingDataset
                 new(200_000, pricing.CacheReadInputTokenCostAbove200KTokens),
                 new(272_000, pricing.CacheReadInputTokenCostAbove272KTokens),
             ])
-            + CostWithTiers(tokens.CacheWrite, pricing.CacheCreationInputTokenCost, [
+            + CostWithTiers(tokens.CacheWrite - oneHour, pricing.CacheCreationInputTokenCost, [
                 new(200_000, pricing.CacheCreationInputTokenCostAbove200KTokens),
-            ]);
+            ])
+            + CostWithTiers(oneHour, oneHourRate, []);
     }
 
     private static decimal CostWithTiers(long tokens, decimal? baseRate, IReadOnlyList<PricingTier> tiers)

@@ -19,4 +19,23 @@
     <ProjectReference Include="..\CodexUsageTray.Core\CodexUsageTray.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\CodexUsageTray\ViewModels\MainViewModel.cs" Link="App\MainViewModel.cs" />
+    <Compile Include="..\CodexUsageTray\ViewModels\MainViewModel.Update.cs" Link="App\MainViewModel.Update.cs" />
+    <Compile Include="..\CodexUsageTray\ViewModels\MainViewModel.Panel.cs" Link="App\MainViewModel.Panel.cs" />
+    <Compile Include="..\CodexUsageTray\AppText.Panel.cs" Link="App\AppText.Panel.cs" />
+    <Compile Include="..\CodexUsageTray\AppText.Update.cs" Link="App\AppText.Update.cs" />
+    <Compile Include="..\CodexUsageTray\AppText.cs" Link="App\AppText.cs" />
+    <Compile Include="..\CodexUsageTray\AppPaths.cs" Link="App\AppPaths.cs" />
+    <Compile Include="..\CodexUsageTray\Services\LanguageSettingsService.cs" Link="App\LanguageSettingsService.cs" />
+    <Compile Include="..\CodexUsageTray\Services\TokenMeterSettingsService.cs" Link="App\TokenMeterSettingsService.cs" />
+    <Compile Include="..\CodexUsageTray\Services\TaskbarRowsBuilder.cs" Link="App\TaskbarRowsBuilder.cs" />
+    <Compile Include="..\CodexUsageTray\Services\TaskbarModState.cs" Link="App\TaskbarModState.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\CodexUsageTray\Strings\en-US\Resources.resw" LogicalName="TrayStrings.en-US.resw" />
+    <EmbeddedResource Include="..\CodexUsageTray\Strings\zh-CN\Resources.resw" LogicalName="TrayStrings.zh-CN.resw" />
+  </ItemGroup>
+
 </Project>
